@@ -170,14 +170,17 @@ test('POST /v1/agents/provision: 201 happy path crea el agent y devuelve el .zip
     assert.equal(agents.docs.length, 1)
     assert.equal(agents.docs[0].is_active, true)
 
-    // Sin `platform` en el body (cliente anterior al soporte Windows) el paquete sigue siendo POSIX.
+    // Sin `platform` en el body el paquete sigue siendo POSIX (Linux x64).
     const entries = await zipEntries(res)
-    assert.equal(entries.includes('start-agent.sh'), true)
-    assert.equal(entries.includes('start-agent.ps1'), false)
+    assert.equal(entries.includes('siam-agent/siam-agent'), true)
+    assert.equal(entries.includes('siam-agent/.env'), true)
+    assert.equal(entries.includes('siam-agent/README.md'), true)
+    assert.equal(entries.includes('siam-agent/siam-agent.exe'), false)
+    assert.equal(entries.includes('start-agent.sh'), false)
   })
 })
 
-test('POST /v1/agents/provision: platform=windows devuelve el paquete con los launchers de Windows', async () => {
+test('POST /v1/agents/provision: platform=windows devuelve el paquete ejecutable de Windows', async () => {
   await withScannerFixture(async () => {
     const payload = await getPayload({ config })
     const { office, user } = await seedTenant(payload, 'org_admin')
@@ -195,10 +198,40 @@ test('POST /v1/agents/provision: platform=windows devuelve el paquete con los la
     )
 
     const entries = await zipEntries(res)
-    assert.equal(entries.includes('start-agent.ps1'), true)
-    assert.equal(entries.includes('start-agent.cmd'), true)
-    assert.equal(entries.includes('start-agent.sh'), false)
+    assert.equal(entries.includes('siam-agent/siam-agent.exe'), true)
+    assert.equal(entries.includes('siam-agent/start-agent.cmd'), true)
+    assert.equal(entries.includes('siam-agent/.env'), true)
+    assert.equal(entries.includes('siam-agent/README.md'), true)
+    assert.equal(entries.includes('siam-agent/siam-agent'), false)
   })
+})
+
+test('POST /v1/agents/provision: 500 agent_package_unavailable cuando falta el ZIP base y no crea agente', async () => {
+  const payload = await getPayload({ config })
+  const { office, user } = await seedTenant(payload, 'org_admin')
+  const previous = process.env.SCANNER_SOURCE_ROOT
+  process.env.SCANNER_SOURCE_ROOT = `/tmp/siam-missing-release-${Math.random().toString(36).slice(2)}`
+  try {
+    const res = await agentProvisioningEndpoint.handler(
+      fakeRequest(payload, {
+        user: { id: String(user.id), collection: 'users' },
+        body: { office_id: String(office.id) },
+      })
+    )
+    assert.equal(res.status, 500)
+    assert.deepEqual(await res.json(), { error: 'agent_package_unavailable' })
+
+    const agents = await payload.find({
+      collection: 'agents',
+      where: { office: { equals: office.id } },
+      overrideAccess: true,
+      limit: 1,
+    })
+    assert.equal(agents.docs.length, 0)
+  } finally {
+    if (previous == null) delete process.env.SCANNER_SOURCE_ROOT
+    else process.env.SCANNER_SOURCE_ROOT = previous
+  }
 })
 
 test('POST /v1/agents/provision: 400 con un platform desconocido', async () => {

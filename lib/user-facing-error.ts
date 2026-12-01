@@ -56,6 +56,8 @@ const MESSAGES_BY_CODE: Record<string, string> = {
     'No hay un administrador disponible para reactivar la organización. Contacta al administrador de la plataforma.',
   no_office_available: 'La organización necesita una oficina para poder reactivarse.',
   agent_limit_reached: 'Alcanzaste el límite de escáneres de tu plan.',
+  agent_package_unavailable:
+    'El paquete del escáner no está disponible en este momento. Contacta al administrador de la plataforma.',
   subscription_not_found:
     'La organización no tiene una suscripción configurada. Contacta al administrador de la plataforma.',
   platform_invalid: 'Selecciona un sistema operativo compatible para el escáner.',

@@ -6,6 +6,7 @@ import { getTenantContext } from '../access/tenant/resolveTenantContext'
 import { assertOrganizationMatches } from '../access/tenant/assertOrganizationMatches'
 import { relationId } from '../lib/relationId'
 import { buildAgentPackage, isAgentPlatform } from '../domain/agents/buildAgentPackage'
+import { AgentArtifactError } from '../domain/agents/agent-artifact-source'
 import {
   getAgentQuota,
   withAgentQuotaLock,
@@ -53,13 +54,21 @@ export const agentProvisioningEndpoint: Endpoint = {
     const platformToken = crypto.randomBytes(32).toString('base64url')
     // Build before reserving quota: an IO failure must leave no orphan credential or agent.
     const origin = platformOrigin()
-    const packageBytes = await buildAgentPackage({
-      agentId,
-      platformToken,
-      platformUrl: `${origin}/api/v1/reports`,
-      heartbeatUrl: `${origin}/api/v1/heartbeat`,
-      platform,
-    })
+    let packageBytes: Uint8Array
+    try {
+      packageBytes = await buildAgentPackage({
+        agentId,
+        platformToken,
+        platformUrl: `${origin}/api/v1/reports`,
+        heartbeatUrl: `${origin}/api/v1/heartbeat`,
+        platform,
+      })
+    } catch (err) {
+      if (err instanceof AgentArtifactError) {
+        return json({ error: 'agent_package_unavailable' }, 500)
+      }
+      throw err
+    }
 
     // El lock solo serializa el check-de-cupo + create — buildAgentPackage (zip/IO, lento y sin
     // relación con el invariante de cupo) se construyó antes, afuera, para no bloquear otras requests

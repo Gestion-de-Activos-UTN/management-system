@@ -11,6 +11,8 @@ out/
 
 # runtime data
 uploads/
+# ZIPs base de release del agente (descargados en local, nunca commitear)
+scanner-releases/
 
 # env (solo .env.example queda trackeado)
 .env
