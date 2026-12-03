@@ -33,8 +33,14 @@ const PLATFORM_DOWNLOAD_SUFFIX: Record<AgentPlatform, string> = {
 function downloadBlob(blob: Blob, officeName: string, platform: AgentPlatform) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
+  const office_slug = officeName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
   anchor.href = url
-  anchor.download = `siam-agent-${officeName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${PLATFORM_DOWNLOAD_SUFFIX[platform]}.zip`
+  anchor.download = `siam-agent-${office_slug}-${PLATFORM_DOWNLOAD_SUFFIX[platform]}.zip`
   anchor.click()
   URL.revokeObjectURL(url)
 }

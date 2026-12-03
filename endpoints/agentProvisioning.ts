@@ -65,6 +65,7 @@ export const agentProvisioningEndpoint: Endpoint = {
       })
     } catch (err) {
       if (err instanceof AgentArtifactError) {
+        req.payload.logger?.error({ err, platform }, 'agent package unavailable')
         return json({ error: 'agent_package_unavailable' }, 500)
       }
       throw err
