@@ -45,9 +45,10 @@ services:
       # contenedor mientras el host solo tenía mapeado 3001, y el log de Next ("Local:
       # http://localhost:3000") no coincidía con la URL real a la que había que entrar.
       - PORT=3001
-      # buildAgentPackage.ts arma el .zip del agente leyendo esta carpeta (default '../scanner-prototype'
-      # relativo a cwd), que sin este mount no existe adentro del container.
-      - SCANNER_SOURCE_ROOT=/scanner-prototype
+      # Carpeta con los ZIPs base de la release del agente (default './scanner-releases'
+      # relativo a cwd): debe contener exactamente un `siam-agent-*-linux-x64.zip` y un
+      # `siam-agent-*-windows-x64.zip` (una única versión por plataforma).
+      - SCANNER_SOURCE_ROOT=../scanner-releases
     depends_on:
       postgres:
         condition: service_healthy
@@ -55,7 +56,7 @@ services:
       - .:/app
       - /app/node_modules
       - /app/.next
-      - ../scanner-prototype:/scanner-prototype:ro
+      - ../scanner-releases:/scanner-releases:ro
     # Sin migraciones: el deploy de este proyecto recrea la imagen/DB desde cero cada vez, no
     # las necesita. Payload sincroniza el schema solo con NODE_ENV=development (pushDevSchema).
     # DEV ONLY — no copiar a un compose de producción sin sacar `pnpm seed:navigation` y `pnpm seed:demo`:

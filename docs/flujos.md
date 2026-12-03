@@ -540,10 +540,10 @@ El plan se elige en el alta de la organización y no se puede cambiar después d
 **Precondiciones:** oficina con cupo de escáneres.
 
 1. El OrgAdmin abre **Administración → Oficinas** y pulsa **Instalar escáner / Administrar escáneres** en una oficina. Revisa nombre de oficina, cupos y opciones de sistema operativo.
-2. Elige **Linux / macOS** y pulsa **Generar y descargar**.
+2. Elige **Linux (x64)** y pulsa **Generar y descargar**.
 3. En el escáner nuevo pulsa **Desactivar** y cancela; luego repite y confirma.
 
-**Resultado esperado:** se descarga un ZIP con nombre de oficina y plataforma que contiene `start-agent.sh` (Windows: `start-agent.cmd`/`start-agent.ps1`). Cada descarga crea una credencial nueva y el escáner aparece en el resumen. Con la oficina en su límite, **Generar y descargar** está bloqueado y el resumen explica el cupo. Cancelar la desactivación lo deja vigente; confirmar lo muestra revocado/desactivado y actualiza los cupos. No se ofrece reactivar esa credencial.
+**Resultado esperado:** se descarga un ZIP con nombre de oficina y plataforma que contiene `siam-agent/siam-agent` en Linux (Windows: `siam-agent/siam-agent.exe` y `siam-agent/start-agent.cmd`), `siam-agent/.env` y `siam-agent/README.md`. Cada descarga crea una credencial nueva y el escáner aparece en el resumen. Con la oficina en su límite, **Generar y descargar** está bloqueado y el resumen explica el cupo. Cancelar la desactivación lo deja vigente; confirmar lo muestra revocado/desactivado y actualiza los cupos. No se ofrece reactivar esa credencial.
 
 ### Reglas del sistema
 

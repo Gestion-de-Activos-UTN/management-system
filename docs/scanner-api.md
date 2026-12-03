@@ -29,7 +29,8 @@ Fuera de alcance, documentado en otros archivos de `docs/`: CRUD y reglas de act
 | | `domain/inventories/expireRawScanPayloads.ts`, `technical-evidence.ts` | Retención de evidencia cruda a 30 días. |
 | | `domain/inventories/inventory-incidents.ts` | Alta de incidentes de identidad y ubicación. |
 | | `domain/agents/agent-state.ts` | Estados del agente, umbrales de conectividad y lockout. |
-| | `domain/agents/buildAgentPackage.ts` | Paquete `.zip` descargable. |
+| | `domain/agents/agent-artifact-source.ts` | Interfaz `AgentArtifactSource`, `AgentArtifactError` y fuente filesystem (`SCANNER_SOURCE_ROOT`). |
+| | `domain/agents/buildAgentPackage.ts` | Paquete `.zip` descargable (inyecta `siam-agent/.env` sobre el ZIP base de la release). |
 | | `domain/subscriptions/agent-quota.ts`, `limits.ts` | Cupos de escáner. |
 | | `domain/with-transaction.ts` | Transacciones y advisory locks. |
 | | `domain/risk/recover-jobs.ts` | Recuperación de jobs al arrancar. |
@@ -279,13 +280,13 @@ Orden en el endpoint:
 3. `platform` fuera de la lista: 400 `platform_invalid`.
 4. Carga la oficina. Inexistente o con `is_active` falso: 404 `office_not_available`.
 5. `assertOrganizationMatches`: oficina de otra organización, 403 (`APIError`).
-6. Genera `agentId` (`agent-<uuid>`) y el token (32 bytes aleatorios en base64url). Construye el paquete `.zip` **antes** de reservar cupo.
+6. Genera `agentId` (`agent-<uuid>`) y el token (32 bytes aleatorios en base64url). Construye el paquete `.zip` **antes** de reservar cupo; ante `AgentArtifactError` responde 500 `{ error: 'agent_package_unavailable' }` sin filtrar rutas internas ni consumir cupo.
 7. Dentro de `withAgentQuotaLock(organizationId)`: `getAgentQuota`; sin suscripción, 422 `subscription_not_found`; `quota.available === 0`, 409 `agent_limit_reached` con `{ error, limit, used, available, per_office }`; si hay cupo, crea el agente (`lifecycle_status: 'provisioned'`, `is_active: true`) pasando el token por `context.provisionApiKey`.
 8. Respuesta 201 con el `.zip` (`Content-Type: application/zip`, `Content-Disposition: attachment; filename="<agentId>-<platform>.zip"`, `Cache-Control: no-store`).
 
 Este endpoint **no** llama a `assertOfficeInScope`: solo verifica la organización de la oficina, no que la oficina esté entre las del actor. Con la matriz actual solo `org_admin` (y `platform_admin` con organización) tienen `agents.create`, y ambos tienen alcance organizacional, así que hoy no hay diferencia observable.
 
-Contenido del paquete (`buildAgentPackage`): `src/siam_agent/` (copia del directorio del agente, sin `__pycache__` ni `.pyc`; un symlink aborta con error), `requirements.txt`, el launcher del SO elegido (`start-agent.sh` para `posix`; `start-agent.ps1` y `start-agent.cmd` para `windows`), `.env` (permisos `600`) y `README.md`. Las variables del `.env` son `AGENT_ID`, `PLATFORM_TOKEN`, `PLATFORM_URL` (`<origen>/api/v1/reports`) y `HEARTBEAT_URL` (`<origen>/api/v1/heartbeat`). El archivo se escribe con CRLF en el paquete Windows. El origen sale de `platformOrigin()` (`lib/platform-origin.ts`) a partir de `NEXT_PUBLIC_SITE_URL`: en producción la variable es obligatoria y debe ser un origen HTTPS canónico; en desarrollo se acepta HTTP solo en loopback y, sin variable, se usa `http://localhost:3001`. Nunca se deriva del encabezado `Host`. La raíz del fuente del agente es `SCANNER_SOURCE_ROOT` o, por defecto, `../scanner-prototype` respecto del directorio de trabajo del proceso.
+Fuente de artefactos y contenido del paquete (`buildAgentPackage`): la lectura del ZIP base está desacoplada vía la interfaz `AgentArtifactSource` (`domain/agents/agent-artifact-source.ts`). Su implementación por defecto lee en filesystem sobre `SCANNER_SOURCE_ROOT` (por defecto `./scanner-releases` respecto del directorio de trabajo del proceso), buscando en el primer nivel una coincidencia única de `siam-agent-*-linux-x64.zip` (`posix`) o `siam-agent-*-windows-x64.zip` (`windows`); rechaza symlinks externos y 0 o más de 1 coincidencia lanzando `AgentArtifactError`. `buildAgentPackage` abre el ZIP base con `JSZip`, valida la presencia del ejecutable esperado (`siam-agent/siam-agent` para `posix` o `siam-agent/siam-agent.exe` para `windows`) y rutas seguras (sin `..`, `\` ni rutas absolutas), limpia cualquier `.env` residual, inyecta `siam-agent/.env` (permisos `100600`, LF en `posix` y CRLF en `windows`) y regenera el ZIP con compresión `DEFLATE` y `platform: 'UNIX'` (`posix`, preservando permisos `755` en ejecutables y symlinks relativos en `siam-agent/_internal/`) o `platform: 'DOS'` (`windows`), conservando `siam-agent/README.md`, `siam-agent/start-agent.cmd` (Windows) y demás archivos de la release. Las variables de `siam-agent/.env` son `AGENT_ID`, `PLATFORM_TOKEN`, `PLATFORM_URL` (`<origen>/api/v1/reports`) y `HEARTBEAT_URL` (`<origen>/api/v1/heartbeat`). El origen sale de `platformOrigin()` (`lib/platform-origin.ts`) a partir de `NEXT_PUBLIC_SITE_URL`: en producción la variable es obligatoria y debe ser un origen HTTPS canónico; en desarrollo se acepta HTTP solo en loopback y, sin variable, se usa `http://localhost:3001`. Nunca se deriva del encabezado `Host`.
 
 El `.env` no incluye `VENDOR_URL`; el agente lo deriva de `PLATFORM_URL` (`config.py`: reemplaza el último segmento por `vendor`).
 
@@ -327,7 +328,7 @@ El permiso del cliente (`renameEvidence` en `endpoints/session.ts`) se calcula c
 
 - El token en claro existe solo en el `.env` del paquete y durante la solicitud. En base queda el hash `bcrypt` y el prefijo. No hay endpoint para volver a descargar una credencial ni para rotarla: reemplazar un escáner es aprovisionar otro y revocar el anterior.
 - Cada aprovisionamiento crea un agente nuevo `provisioned`. Mientras no esté revocado consume cupo (§9), aunque nunca se haya conectado.
-- La construcción del paquete ocurre antes del cupo y de la creación: un fallo de E/S (por ejemplo, fuente del agente ausente) responde con error y no deja agente ni credencial.
+- La construcción del paquete ocurre antes del cupo y de la creación: ante un problema con el artefacto base (`AgentArtifactError`, por ejemplo ZIP de release ausente, ambiguo o inválido) responde 500 `agent_package_unavailable` sin filtrar rutas internas y no deja agente ni credencial.
 
 ### 5.2 Heartbeat y revocación vistos desde el agente
 
@@ -548,7 +549,7 @@ Un platform admin con `?asOrganization=` lo propaga el cliente a toda request (`
 
 **Instantáneas.** El botón "Generar instantánea" exige oficina seleccionada en la barra superior y `canDo(role, 'inventory-snapshots', 'create')`. El detalle lee `assessment_results_snapshot` (`index`, `band`, `visibility`, `coverage`, `excluded_assets`) y `assets_dump`.
 
-**Escáneres.** El modal de la oficina permite elegir SO (`posix` o `windows`), muestra los agentes con su conectividad (`AgentConnectivityBadge`) y el cupo, y desactiva (revoca) agentes no revocados con confirmación. El botón "Generar y descargar" se deshabilita cuando `quota.available === 0`. El nombre del archivo descargado lo arma el cliente (`siam-agent-<oficina>-<plataforma>.zip`), distinto del `Content-Disposition` del servidor.
+**Escáneres.** El modal de la oficina permite elegir SO (`posix` — «Linux (x64)» — o `windows`), muestra los agentes con su conectividad (`AgentConnectivityBadge`) y el cupo, y desactiva (revoca) agentes no revocados con confirmación. El botón "Generar y descargar" se deshabilita cuando `quota.available === 0`. El nombre del archivo descargado lo arma el cliente (`siam-agent-<oficina>-linux-x64.zip` o `siam-agent-<oficina>-windows-x64.zip`), distinto del `Content-Disposition` del servidor.
 
 **Aviso de escaneo nuevo.** `ScanResultMonitor` guarda un id de línea de base por organización y, cuando el último reporte procesado cambia, invalida `assets`, `non-network-assets`, la revisión de seguridad y `scan-reports` (excepto `latest-processed`) y muestra una notificación persistente.
 
@@ -565,9 +566,10 @@ Estado de cobertura automática; sin pruebas de extremo a extremo por ahora. Las
 | `lib/canonical-json.test.ts` | Orden por unidad de código; equivalencia con el orden anterior (`localeCompare`) para todas las claves fijas del contrato y para los ids de scripts NSE, de modo que los `content_fingerprint` guardados siguen valiendo. |
 | `endpoints/agent-exposure.audit.integration.test.ts` | Un agente expandido solo trae campos públicos; la lectura directa conserva el bloqueo y oculta el hash salvo con `showHiddenFields`; baja lógica y tareas sin datos privados del agente. |
 | `domain/agents/agent-state.test.ts` | Estados, transiciones, cupo y timestamps inválidos o futuros. |
-| `domain/agents/buildAgentPackage.test.ts` | Contenido del paquete por plataforma, `.env`, CRLF/LF, launchers. |
+| `domain/agents/agent-artifact-source.test.ts` | Resolución de ZIP base por plataforma en filesystem, 0 o >1 coincidencias, rechazo de symlink externo y carpeta inexistente. |
+| `domain/agents/buildAgentPackage.test.ts` | Inyección de `siam-agent/.env` sobre ZIP base (LF/CRLF, permisos `100600`/`100755`/symlinks en `_internal/`), limpieza de `.env` residual y validación de ejecutable/rutas. |
 | `domain/subscriptions/agent-quota.test.ts` | `calculateAgentLimit` por plan. |
-| `endpoints/agentProvisioning.integration.test.ts` | 401, 403 por rol, otra organización, 201 con `.zip`, Windows, `platform` inválido, 409 por cupo. |
+| `endpoints/agentProvisioning.integration.test.ts` | 401, 403 por rol, otra organización, 201 con `.zip` (Linux/Windows), `platform` inválido, 409 por cupo, 500 `agent_package_unavailable`. |
 | `endpoints/agentRevoke.integration.test.ts` | Revocación manual idempotente. |
 | `endpoints/review-findings.audit.integration.test.ts` | Heartbeat: fallo transitorio de base → 500, sin revocar, y el siguiente responde 200; revocación durante el request → 200 y el siguiente 401 `agent revoked`. Revocar dos veces nunca devuelve `apiKeyHash` |
 | `endpoints/officeAgentSummary.test.ts`, `.integration.test.ts` | `getOfficeScannerStatus`; 401 y resumen limitado a oficinas en alcance. |

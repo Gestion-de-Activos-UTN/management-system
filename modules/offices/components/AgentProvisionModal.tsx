@@ -12,24 +12,35 @@ import type { AgentQuotaSummary, OfficeAgentSummary } from '@/endpoints/officeAg
 import { AgentConnectivityBadge } from './AgentConnectivityBadge'
 
 const PLATFORM_OPTIONS = [
-  { label: 'Linux / macOS', value: 'posix' },
+  { label: 'Linux (x64)', value: 'posix' },
   { label: 'Windows', value: 'windows' },
 ]
 
-// El paquete trae solo el launcher del SO elegido (domain/agents/buildAgentPackage.ts), así que
-// el texto nombra el archivo que el usuario va a encontrar adentro y no uno genérico.
+// El paquete se arma a partir del ZIP ejecutable del SO elegido (domain/agents/buildAgentPackage.ts),
+// así que el texto nombra los archivos principales que el usuario va a encontrar adentro.
 const PLATFORM_HINT: Record<AgentPlatform, string> = {
   posix:
-    'El paquete contiene el código fuente de Python, las dependencias, el iniciador start-agent.sh y un archivo de configuración generado automáticamente.',
+    'El paquete incluye el ejecutable siam-agent listo para correr, el archivo de configuración .env generado automáticamente y la guía README.md.',
   windows:
-    'El paquete contiene el código fuente de Python, las dependencias, los iniciadores start-agent.cmd y start-agent.ps1 y un archivo de configuración generado automáticamente.',
+    'El paquete incluye el ejecutable siam-agent.exe listo para correr, el iniciador start-agent.cmd, el archivo de configuración .env generado automáticamente y la guía README.md.',
+}
+
+const PLATFORM_DOWNLOAD_SUFFIX: Record<AgentPlatform, string> = {
+  posix: 'linux-x64',
+  windows: 'windows-x64',
 }
 
 function downloadBlob(blob: Blob, officeName: string, platform: AgentPlatform) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
+  const office_slug = officeName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
   anchor.href = url
-  anchor.download = `siam-agent-${officeName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${platform}.zip`
+  anchor.download = `siam-agent-${office_slug}-${PLATFORM_DOWNLOAD_SUFFIX[platform]}.zip`
   anchor.click()
   URL.revokeObjectURL(url)
 }
@@ -174,11 +185,11 @@ export function AgentProvisionModal({
           {quota && (
             <Stack gap={2}>
               <Text size="sm" fw={500}>
-                Cupos de escáner: {quota.used} of {quota.limit} en uso
+                Cupos de escáner: {quota.used} de {quota.limit} en uso
               </Text>
               {quota.per_office !== null && (
                 <Text size="xs" c="dimmed">
-                  Esta oficina: {summary && 'active' in summary ? summary.active : 0} of{' '}
+                  Esta oficina: {summary && 'active' in summary ? summary.active : 0} de{' '}
                   {quota.per_office} en uso
                 </Text>
               )}
