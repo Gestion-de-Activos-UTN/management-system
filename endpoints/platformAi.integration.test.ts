@@ -84,6 +84,17 @@ const aiOn: AiConfig = {
 }
 const later = () => new Date(Date.now() + 60 * 60 * 1000)
 
+// The usage endpoint reads its config from process.env (aiConfig()): pin it to aiOn so «today»
+// limits don't depend on the runner's .env (CI has no key/models → every limit read null).
+// node --test runs each file in its own process, so this doesn't leak into other files.
+Object.assign(process.env, {
+  OPENROUTER_API_KEY: aiOn.apiKey,
+  SIAM_AI_EXPLANATION_MODEL: 'test/explain',
+  SIAM_AI_ASSET_MODEL: 'test/asset',
+  SIAM_AI_EXPLANATION_DAILY_LIMIT: '30',
+  SIAM_AI_ASSET_DAILY_LIMIT: '50',
+})
+
 /** An organization with two A.8 deficiencies, so the explanation job has two controls to send. */
 async function seed(payload: Payload) {
   const seeded = await seedRiskOrganization(payload)
