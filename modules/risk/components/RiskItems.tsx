@@ -264,6 +264,45 @@ export function RiskItemLines({
   )
 }
 
+type SurveyGroup = { key: string; subject: Subject; items: PendingItemDTO[] }
+
+/**
+ * One group per subject, in server order: an asset usually misses several things at once
+ * (classification and identification are different controls, so different items).
+ */
+export function groupBySubject(items: readonly PendingItemDTO[]): SurveyGroup[] {
+  const groups = new Map<string, SurveyGroup>()
+  for (const item of items) {
+    // The item key starts with its subject key (`asset:…|A.5.12`), as built by buildRiskLists.
+    const key = item.key.split('|')[0]
+    const group = groups.get(key)
+    if (group) group.items.push(item)
+    else groups.set(key, { key, subject: item.subject, items: [item] })
+  }
+  return [...groups.values()]
+}
+
+/** The group's links once each: its items usually lead to the same asset. */
+function SurveyLinks({ group, asOrganization }: { group: SurveyGroup; asOrganization?: string }) {
+  const links = new Map<string, string>()
+  for (const item of group.items) {
+    const action = itemAction(item, asOrganization)
+    if (action && !links.has(action.href)) links.set(action.href, action.label)
+  }
+  const assetPath = group.subject.kind === 'asset' ? riskAssetPath(group.subject.asset_key) : null
+  if (!links.size && assetPath) links.set(portalHref(assetPath, asOrganization), 'Ver equipo')
+  if (!links.size) return null
+  return (
+    <Group gap="md" wrap="nowrap" style={{ flexShrink: 0 }}>
+      {[...links].map(([href, label]) => (
+        <Anchor key={href} component={Link} href={href} size="sm" fw={600}>
+          {label}
+        </Anchor>
+      ))}
+    </Group>
+  )
+}
+
 /** Survey pendings (A.5.12, A.5.9, A.8.16): a prerequisite of the controls, not part of one. */
 export function SurveyPending({
   items,
@@ -272,14 +311,46 @@ export function SurveyPending({
   items: PendingItemDTO[]
   asOrganization?: string
 }) {
+  const [showAll, setShowAll] = useState(false)
   if (!items.length) return null
+  const groups = groupBySubject(items)
+  const visible = showAll ? groups : groups.slice(0, VISIBLE_ITEMS)
+  const hidden = groups.length - visible.length
   return (
     <Card withBorder radius="lg" p="lg">
       <Text fw={750}>Completa el relevamiento</Text>
       <Text size="sm" c="dimmed" mb="md">
         Hasta completarlo, algunos controles no se pueden evaluar.
       </Text>
-      <RiskItemLines items={items} asOrganization={asOrganization} />
+      <Stack gap="sm">
+        {visible.map((group, index) => (
+          <Stack key={group.key} gap={6}>
+            {index > 0 && <Divider />}
+            <Group justify="space-between" align="flex-start" gap="md" wrap="nowrap">
+              {/* No criticality here: defining it is often the very thing pending. */}
+              <Text size="sm" fw={600} style={{ minWidth: 0 }}>
+                {subjectText(group.subject)}
+              </Text>
+              <SurveyLinks group={group} asOrganization={asOrganization} />
+            </Group>
+            <List spacing={4} size="sm" listStyleType="disc" withPadding>
+              {group.items
+                .flatMap(item => item.reasons)
+                .map(reason => (
+                  <ReasonLine key={reason.key} reason={reason} />
+                ))}
+            </List>
+            {group.subject.kind !== 'asset' && (
+              <ReachedAssets assets={group.subject.assets} asOrganization={asOrganization} />
+            )}
+          </Stack>
+        ))}
+        {hidden > 0 && (
+          <Button variant="subtle" size="xs" onClick={() => setShowAll(true)} w="fit-content">
+            Ver {hidden} más
+          </Button>
+        )}
+      </Stack>
     </Card>
   )
 }

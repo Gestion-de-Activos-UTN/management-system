@@ -21,7 +21,12 @@ import type { Explanation } from './validate-explanation'
 // stored: it is derived on read by comparing the current material fingerprint with the rows of
 // ai-requests, so it cannot drift from the evaluation it describes.
 
-/** Wait after the last recalculation: someone is probably still loading information. */
+/**
+ * Wait after the last recalculation: someone is probably still loading information.
+ * ponytail: deferred (documentation/01-estado-actual.md, «Posibles mejoras»): a «Generar
+ * explicaciones ahora» action per organization in the platform «IA» section that skips this wait,
+ * keeps the daily cap and is audited.
+ */
 export const QUIET_PERIOD_MS = 30 * 60 * 1000
 
 export type ExplanationStatus = 'current' | 'stale' | 'pending' | 'unavailable'
