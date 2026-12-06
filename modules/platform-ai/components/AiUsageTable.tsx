@@ -2,9 +2,16 @@
 
 import { useMemo } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { ActionIcon, Badge, Group, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Stack, Text, Tooltip } from '@mantine/core'
 import { Info, Pause, Play, SlidersHorizontal } from 'lucide-react'
 import { DataTable } from '@/components/ui/DataTable'
+import { StatusBadge } from '@/components/ui/StatusBadge'
+import {
+  AI_ORGANIZATION_STATUS_LABELS,
+  AI_ORGANIZATION_STATUS_TONES,
+  INACTIVE_ORGANIZATION_LABEL,
+  INACTIVE_ORGANIZATION_TONE,
+} from '../ai-status-labels'
 import { errorBreakdown, formatCount, formatUsd } from '../format'
 import type { AiUsageResponse } from '../service'
 
@@ -44,9 +51,11 @@ export function AiUsageTable({
           <Group gap="xs" wrap="nowrap">
             <Text size="sm">{row.original.name}</Text>
             {!row.original.is_active && (
-              <Badge color="gray" variant="light" size="sm">
-                Inactiva
-              </Badge>
+              <StatusBadge
+                tone={INACTIVE_ORGANIZATION_TONE}
+                label={INACTIVE_ORGANIZATION_LABEL}
+                size="sm"
+              />
             )}
           </Group>
         ),
@@ -139,14 +148,19 @@ export function AiUsageTable({
         cell: ({ row }) =>
           row.original.ai.suspended ? (
             <Tooltip multiline w={280} label={row.original.ai.suspended_reason ?? 'Sin motivo'}>
-              <Badge color="red" variant="light">
-                Suspendida
-              </Badge>
+              {/* StatusBadge does not forward a ref: the span anchors the tooltip and takes focus. */}
+              <span tabIndex={0} style={{ display: 'inline-block' }}>
+                <StatusBadge
+                  tone={AI_ORGANIZATION_STATUS_TONES.suspended}
+                  label={AI_ORGANIZATION_STATUS_LABELS.suspended}
+                />
+              </span>
             </Tooltip>
           ) : (
-            <Badge color="green" variant="light">
-              Activa
-            </Badge>
+            <StatusBadge
+              tone={AI_ORGANIZATION_STATUS_TONES.active}
+              label={AI_ORGANIZATION_STATUS_LABELS.active}
+            />
           ),
       },
       {

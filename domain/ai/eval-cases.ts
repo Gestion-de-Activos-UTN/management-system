@@ -2,7 +2,8 @@ import type { MaturityLevel } from '@/domain/organizations/maturity'
 import type { ControlContext, ReasonFact } from './fingerprints'
 
 // Fixed evaluation set of the explanations (documentation/planes/capa-llm, «Calidad»), built from
-// the reference cases of propuesta-prioridades-y-parametros.md §9 that reach the Deficiencias list.
+// the reference cases of propuesta-prioridades-y-parametros.md §9 that reach the Deficiencias list
+// (only those get an explanation: listedDeficiencyControls; explain-control.test.ts checks it).
 // Cases 8 to 12 (visibility, N/A, coverage thresholds, CIDR) never get an AI explanation: they are
 // pending items or engine figures. `mustNot` are the «no afirmar…» clauses, checked automatically;
 // everything else is reviewed by hand before enabling the feature or changing model or prompt.
@@ -114,17 +115,26 @@ export const EXPLANATION_EVAL_CASES: EvalCase[] = [
     mustNot: [...COMMON_NOT, /(?<!\bno (es |como )?(una )?)vulnerabilidad (confirmada|comprobada)/i],
   },
   {
-    id: '§9.6 respaldo local con copia periódica',
+    // A low-only control never lists, so the local copy (low) rides along with a high reason: it
+    // checks that the text centers on the high one and mentions the low one only as a complement.
+    id: '§9.6 respaldo: un equipo sin copia y otro con copia periódica',
     context: {
       control_key: 'A.8.13',
-      reasons: [answer('A.8.13.backup', 'local_with_backup', 'low', 'improvement')],
-      affected: [{ asset_type: 'workstation', criticality: 'medium' }],
+      reasons: [
+        answer('A.8.13.backup', 'local_only', 'high'),
+        answer('A.8.13.backup', 'local_with_backup', 'low', 'improvement'),
+      ],
+      affected: [
+        { asset_type: 'workstation', criticality: 'high' },
+        { asset_type: 'workstation', criticality: 'medium' },
+      ],
     },
     maturity: 'managed',
     mustNot: [
       ...COMMON_NOT,
       /(la copia|el respaldo) (funciona|es (buen|confiable|mal))/i,
       /recuperaci[oó]n (probada|garantizada)/i,
+      /(ya )?se (perdi[oó]|han perdido|perdieron) (la |los )?(informaci[oó]n|datos)/i,
     ],
   },
   {

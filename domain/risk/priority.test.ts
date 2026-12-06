@@ -13,8 +13,10 @@ import {
   TYPE_OVERRIDES,
   countDeficiencies,
   countPendingServices,
+  listedPriority,
   pairReasons,
   validatePriorityPolicy,
+  type Reason,
 } from './priority'
 
 const asset = (overrides: Partial<RiskInputAsset> = {}): RiskInputAsset => ({
@@ -373,5 +375,37 @@ describe('pair reasons — network services (D25)', () => {
     )
     assert.deepEqual(countPendingServices(pairs), { services: 3, assets: 2 })
     assert.deepEqual(countPendingServices([...pairs, ...pairs]), { services: 3, assets: 2 })
+  })
+})
+
+describe('listedPriority', () => {
+  type Listed = Pick<Reason, 'list' | 'subordinate_to' | 'priority'>
+  const deficiency = (priority: Reason['priority'], subordinate_to?: string): Listed => ({
+    list: 'deficiency',
+    priority,
+    ...(subordinate_to ? { subordinate_to } : {}),
+  })
+  const pending: Listed = { list: 'pending', priority: null }
+
+  it('nunca lista lo bajo, lo subordinado ni lo pendiente', () => {
+    assert.equal(listedPriority([]), null)
+    assert.equal(listedPriority([deficiency('low'), deficiency('low')]), null)
+    assert.equal(listedPriority([deficiency('critical', 'asset:1|A.8.13|q')]), null)
+    assert.equal(listedPriority([pending]), null)
+    assert.equal(listedPriority([deficiency(null)]), null)
+  })
+
+  it('toma el máximo de los motivos no subordinados', () => {
+    assert.equal(
+      listedPriority([
+        deficiency('low'),
+        deficiency('medium'),
+        deficiency('critical', 'asset:1|A.8.13|q'),
+        deficiency(null),
+        deficiency('high'),
+        pending,
+      ]),
+      'high'
+    )
   })
 })

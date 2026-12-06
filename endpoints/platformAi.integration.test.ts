@@ -218,8 +218,9 @@ test('platform ai: uso por organización y errores por tipo; «hoy» es lo que c
   assert.deepEqual(row.usage.errors, { account: 1 })
   assert.equal(row.usage.tokens_in, 200)
   assert.ok(body.total.requests >= 2)
-  // Same counter as requestsToday in the job: generated and failed since 00:00 UTC.
-  assert.equal(row.today.explanation.used, 2)
+  // Same counter as requestsToday in the job: generated and failed since 00:00 UTC, except key or
+  // model failures (`account` here), which are not the organization's consumption.
+  assert.equal(row.today.explanation.used, 1)
   assert.equal(row.ai.suspended, false)
 })
 
@@ -252,6 +253,24 @@ test('platform ai: suspender con motivo y auditado frena los jobs; reanudar y to
   assert.equal(row.ai.suspended, true)
   assert.equal(row.ai.suspended_reason, 'Uso anómalo en pruebas')
   assert.deepEqual(row.today.explanation, { used: 0, limit: null })
+
+  // The reason belongs to the suspension: a new one later, or one when resuming, is refused and
+  // nothing is written.
+  const eventsBefore = (await auditActions(payload, organizationId)).length
+  for (const body of [
+    { suspended: true, reason: 'Otro motivo', ...base },
+    { suspended: true, reason: 'Otro motivo', ...base, explanation_daily_limit: 5 },
+    { suspended: false, reason: 'Otro motivo', ...base },
+  ]) {
+    const refused = await update(payload, admin, organizationId, body)
+    assert.equal(refused.status, 400)
+    assert.equal(((await refused.json()) as { error: string }).error, 'reason_not_applicable')
+  }
+  assert.equal((await auditActions(payload, organizationId)).length, eventsBefore)
+  row = (await usageOf(payload, admin)).organizations.find(item => item.id === organizationId)!
+  assert.equal(row.ai.suspended, true)
+  assert.equal(row.ai.suspended_reason, 'Uso anómalo en pruebas')
+  assert.equal(row.ai.explanation_daily_limit, null)
 
   // Resume with an own cap of 1: the job sends exactly one and «today» shows 1 / 1.
   const resumed = await update(payload, admin, organizationId, {

@@ -97,7 +97,8 @@ const aiUsageEndpoint: Endpoint = {
         const id = String(org.id)
         const settings = settingsOf.get(id) ?? normalizeOrganizationAi(undefined)
         const effective = aiConfigFor(config, settings, defaults)
-        // «Hoy» with the same function the jobs use to stop: generated and failed since 00:00 UTC.
+        // «Hoy» with the same function the jobs use to stop: generated and failed since 00:00 UTC,
+        // without key or model failures (they are not the organization's consumption).
         const [explanationToday, assetToday] = await Promise.all([
           requestsToday(req.payload, id, 'control_explanation', now),
           requestsToday(req.payload, id, 'asset_type', now),

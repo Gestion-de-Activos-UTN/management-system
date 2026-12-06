@@ -1,7 +1,9 @@
 'use client'
 
-import { ActionIcon, Badge, Group, Paper, SimpleGrid, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Paper, SimpleGrid, Stack, Text, Tooltip } from '@mantine/core'
 import { FileText, ScanSearch, SlidersHorizontal, type LucideIcon } from 'lucide-react'
+import { StatusBadge } from '@/components/ui/StatusBadge'
+import { AI_USE_STATUS_LABELS, AI_USE_STATUS_TONES } from '../ai-status-labels'
 import type { AiUsageResponse, AiUseView } from '../service'
 
 const USES: { key: 'explanation' | 'asset'; title: string; purpose: string; icon: LucideIcon }[] = [
@@ -48,9 +50,10 @@ function ModelCard({
               {title}
             </Text>
           </Group>
-          <Badge color={use ? 'green' : 'gray'} variant="light">
-            {use ? 'Activo' : 'Apagado'}
-          </Badge>
+          <StatusBadge
+            tone={AI_USE_STATUS_TONES[use ? 'on' : 'off']}
+            label={AI_USE_STATUS_LABELS[use ? 'on' : 'off']}
+          />
         </Group>
         <Text size="xs" c="dimmed">
           {purpose}

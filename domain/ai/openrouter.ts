@@ -33,6 +33,17 @@ export const TRANSIENT_AI_ERRORS: ReadonlySet<AiErrorKind> = new Set([
   'upstream',
 ])
 
+/**
+ * Failures of the key or the model, not of the content: every further request of the same job
+ * fails the same way. Holds because each job uses one model for every organization (config.ts,
+ * SIAM_AI_<USE>_MODEL); a per-organization model would need no_compliant_provider to skip only
+ * that model's organizations.
+ */
+export const KEY_LEVEL_AI_ERRORS: ReadonlySet<AiErrorKind> = new Set([
+  'account',
+  'no_compliant_provider',
+])
+
 export interface AiUsage {
   tokens_in: number
   tokens_out: number

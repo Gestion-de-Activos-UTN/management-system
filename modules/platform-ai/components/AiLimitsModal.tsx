@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Button, Group, Modal, Select } from '@mantine/core'
 import { ModalLayout } from '@/components/ui/ModalLayout'
+import { useSingleSubmission } from '@/components/ui/use-single-submission'
 import { useUpdateOrganizationAi, useUpdatePlatformAiDefaults } from '../hooks/use-platform-ai'
 import type { AiUsageResponse } from '../service'
 
@@ -33,13 +34,28 @@ export function AiLimitsModal({
     target?.kind === 'organization'
       ? `Topes diarios de IA · ${target.organization.name}`
       : 'Topes diarios de IA por defecto'
+  // Here and not in the form: the modal must not close while the request is in flight.
+  const updateOrganization = useUpdateOrganizationAi('Topes de IA guardados.')
+  const updateDefaults = useUpdatePlatformAiDefaults()
+  const pending = updateOrganization.isPending || updateDefaults.isPending
   return (
-    <Modal opened={Boolean(target)} onClose={onClose} title={title} centered>
+    <Modal
+      opened={Boolean(target)}
+      onClose={onClose}
+      title={title}
+      centered
+      closeOnClickOutside={!pending}
+      closeOnEscape={!pending}
+      withCloseButton={!pending}
+    >
       {target && (
         <LimitsForm
           key={target.kind === 'organization' ? target.organization.id : 'platform'}
           target={target}
           data={data}
+          updateOrganization={updateOrganization}
+          updateDefaults={updateDefaults}
+          pending={pending}
           onClose={onClose}
         />
       )}
@@ -90,10 +106,16 @@ function LimitField({
 function LimitsForm({
   target,
   data,
+  updateOrganization,
+  updateDefaults,
+  pending,
   onClose,
 }: {
   target: AiLimitsTarget
   data: AiUsageResponse
+  updateOrganization: ReturnType<typeof useUpdateOrganizationAi>
+  updateDefaults: ReturnType<typeof useUpdatePlatformAiDefaults>
+  pending: boolean
   onClose: () => void
 }) {
   const organization = target.kind === 'organization' ? target.organization : null
@@ -102,9 +124,7 @@ function LimitsForm({
     explanation: current.explanation_daily_limit,
     asset: current.asset_daily_limit,
   })
-  const updateOrganization = useUpdateOrganizationAi('Topes de IA guardados.')
-  const updateDefaults = useUpdatePlatformAiDefaults()
-  const pending = updateOrganization.isPending || updateDefaults.isPending
+  const submission = useSingleSubmission()
 
   // What «Por defecto» resolves to: the platform default for an organization, else the env cap.
   const inherited = (use: Use) => {
@@ -114,27 +134,31 @@ function LimitsForm({
     return organization && platform !== null ? platform : env
   }
 
-  const save = () => {
-    const limits = {
-      explanation_daily_limit: values.explanation,
-      asset_daily_limit: values.asset,
-    }
-    if (organization)
-      updateOrganization.mutate(
-        {
-          id: organization.id,
-          input: { suspended: organization.ai.suspended, ...limits },
-        },
-        { onSuccess: onClose }
-      )
-    else updateDefaults.mutate(limits, { onSuccess: onClose })
-  }
+  const save = () =>
+    submission.run(async () => {
+      const limits = {
+        explanation_daily_limit: values.explanation,
+        asset_daily_limit: values.asset,
+      }
+      try {
+        if (organization)
+          await updateOrganization.mutateAsync({
+            id: organization.id,
+            input: { suspended: organization.ai.suspended, ...limits },
+          })
+        else await updateDefaults.mutateAsync(limits)
+      } catch {
+        return // the hook's onError already shows the toast
+      }
+      submission.succeed()
+      onClose()
+    })
 
   return (
     <ModalLayout
       footer={
         <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={onClose}>
+          <Button variant="default" disabled={pending} onClick={onClose}>
             Cancelar
           </Button>
           <Button loading={pending} onClick={save}>

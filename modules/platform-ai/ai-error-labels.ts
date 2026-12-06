@@ -4,7 +4,7 @@ import type { AiErrorKind } from '@/domain/ai/openrouter'
 export const AI_ERROR_LABELS: Record<AiErrorKind, { label: string; hint: string }> = {
   account: {
     label: 'Sin crédito o key inválida',
-    hint: 'Revisar el saldo y la key en OpenRouter. Se reintenta sola cada hora.',
+    hint: 'Revisar el saldo y la key en OpenRouter. Se reintenta sola en la próxima corrida.',
   },
   rate_limited: {
     label: 'Cupo del proveedor agotado',

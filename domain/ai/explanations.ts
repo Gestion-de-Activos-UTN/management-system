@@ -4,12 +4,12 @@ import { maturityLevel, type MaturityLevel } from '@/domain/organizations/maturi
 import { createLocalReq } from 'payload'
 import { organizationFeatures } from '@/domain/subscriptions/features'
 import { aiConfig, organizationAiConfig, type AiConfig } from './config'
-import { isBlockingFailure, recordAiRequest, requestsToday } from './ai-requests'
+import { isBlockingFailure, recordAiRequest, requestsToday, stopsRun } from './ai-requests'
 import { EXPLANATION_PROMPT_VERSION, explainControl } from './explain-control'
 import {
   controlContext,
   controlFingerprint,
-  controlsWithDeficiencies,
+  listedDeficiencyControls,
   type ContributionRow,
   type ControlContext,
 } from './fingerprints'
@@ -69,10 +69,13 @@ export interface OrganizationExplanationInput {
   maturity: MaturityLevel | null
 }
 
-/** Fingerprint and context of every control with deficiencies, for one model. */
+/**
+ * Fingerprint and context of every control the Deficiencias list shows, for one model, in the
+ * list's order: the daily cap reaches the most relevant ones first.
+ */
 export function explainableControls(input: OrganizationExplanationInput, model: string) {
   const versions = { prompt: EXPLANATION_PROMPT_VERSION, grounding: GROUNDING_VERSION, model }
-  return controlsWithDeficiencies(input.rows).map(controlKey => {
+  return listedDeficiencyControls(input.rows).map(controlKey => {
     const context = controlContext(input.rows, controlKey)
     return {
       controlKey,
@@ -93,7 +96,7 @@ export async function loadExplanations(
   const use = config.explanation
   if (!use.enabled) {
     return Object.fromEntries(
-      controlsWithDeficiencies(input.rows).map(key => [key, { status: 'unavailable' as const }])
+      listedDeficiencyControls(input.rows).map(key => [key, { status: 'unavailable' as const }])
     )
   }
   const controls = explainableControls(input, use.model)
@@ -260,6 +263,8 @@ export async function explainControlsJob(payload: Payload, deps: JobDeps = {}) {
       })
       if (result instanceof AiError) summary.failed += 1
       else summary.generated += 1
+      // The remaining organizations would fail the same way and spend their cap for nothing.
+      if (stopsRun(payload, 'explain-controls', result)) return summary
     }
   }
   return summary
@@ -277,11 +282,8 @@ async function generate(
     const { output, usage } = await explain({ apiKey, model, context, maturity }, chat)
     return { output: output as unknown as Record<string, unknown>, usage }
   } catch (error) {
-    if (error instanceof AiError) {
-      if (error.kind === 'no_compliant_provider')
-        console.warn(`[ai] ${model}: sin proveedor que cumpla la política de datos (ZDR).`)
-      return error
-    }
+    // Key and model failures are logged by stopsRun, which also ends the run.
+    if (error instanceof AiError) return error
     throw error
   }
 }

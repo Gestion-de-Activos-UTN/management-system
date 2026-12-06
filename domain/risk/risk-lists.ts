@@ -3,7 +3,7 @@ import type { Criticality } from './constants'
 import { CONTROL_IMPORTANCE } from './deficiency-index'
 import type { EvaluationContext, PairEvidence, PairStatus } from './deficiency-pairs'
 import type { PreviousFinding } from './network-evidence'
-import { PRIORITY_RANK, maxPriority, type Priority, type Reason } from './priority'
+import { PRIORITY_RANK, listedPriority, type Priority, type Reason } from './priority'
 
 // The two lists of contracts §7 (Plan §6, D24): Deficiencias with priority and Pendientes without
 // it, grouped and in a fixed server order. Built from contribution rows, so persisted evaluations
@@ -223,13 +223,8 @@ export function buildRiskLists(
     const subject = subjectOf(group)
     const importance = CONTROL_IMPORTANCE[group.control_key] ?? null
     const criticality = criticalityOf(group)
-    const priority = reasons
-      .filter(reason => reason.list === 'deficiency' && !reason.subordinate_to)
-      .reduce<Priority | null>(
-        (top, reason) => (top ? maxPriority(top, reason.priority!) : reason.priority),
-        null
-      )
-    if (priority && priority !== 'low') {
+    const priority = listedPriority(reasons)
+    if (priority) {
       // Shared rows agree; if they ever differ, show the least favourable one.
       const worst = [...group.rows].reduce<ListRow | undefined>(
         (low, row) =>

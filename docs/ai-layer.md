@@ -48,8 +48,15 @@ Antes de habilitar un modelo, o al cambiarlo, correr `pnpm ai:eval` y revisar la
 - Errores: `rate_limited` (429), `no_compliant_provider` (404: ningún endpoint cumple ZDR y salida
   estricta; no se reintenta en el momento), `timeout`, `upstream` son **transitorios**;
   `invalid_output` y `validation_failed` son **de contenido** y bloquean esa huella 24 h; `account`
-  (401/402/403: key inválida, sin crédito o tope de la key) la bloquea 1 h, así que al cargar
-  crédito se recupera sola. Mientras dura el bloqueo el estado es `unavailable`.
+  (401/402/403: key inválida, sin crédito o tope de la key) la bloquea 1 h. Mientras dura el
+  bloqueo el estado es `unavailable`.
+- **Fallas de la key o del modelo** (`account` y `no_compliant_provider`, `KEY_LEVEL_AI_ERRORS`):
+  fallarían igual en cualquier organización, así que el job corta toda la corrida en el primer
+  intento (`stopsRun`, log de nivel `error`). Esas filas no cuentan para el tope diario de la
+  organización. Mientras la key esté caída hay un solo pedido fallido por job y corrida, y al cargar
+  crédito se recupera sola en la corrida siguiente. Cada job usa un solo modelo para todas las
+  organizaciones; con modelos por organización, `no_compliant_provider` no podría cortar la corrida
+  entera.
 
 ## 4. Explicaciones por control
 
@@ -84,7 +91,12 @@ asignadas se vería una explicación que describe otras oficinas.
 
 **Job `explain-controls`** (cola `ai`, cada 10 min, exclusivo): por organización activa con
 `risk_score`, espera 30 min desde `evaluated_at` (alguien puede estar cargando datos), calcula las
-huellas y genera las `pending`/`stale` hasta su tope.
+huellas y genera las `pending`/`stale` hasta su tope. Solo explica los controles que muestra la
+lista Deficiencias (`listedDeficiencyControls`, la misma regla `listedPriority` que
+`buildRiskLists`: prioridad Media o más en un motivo no subordinado), en el orden de la lista
+(prioridad, importancia, clave): si el tope corta, quedan afuera los menos relevantes. El bloque que
+viaja sigue incluyendo los motivos bajos y subordinados del control, y el prompt pide centrarse en
+los de prioridad Media o más.
 
 ## 5. Sugerencia de tipo de activo
 
@@ -145,7 +157,7 @@ generación.
   organización (requests, fallidas con desglose por tipo, tokens, costo que reporta OpenRouter). Suma
   en `domain/ai/usage.ts` sobre las filas de `ai-requests`, tipada, sin SQL crudo.
 - **Hoy contra tope:** `requestsToday`, la misma función con la que el job frena; cuenta generadas y
-  fallidas desde las 00:00 UTC. El tope efectivo sale de `aiConfigFor`, igual que en los jobs.
+  fallidas desde las 00:00 UTC, sin las fallas de la key o del modelo. El tope efectivo sale de `aiConfigFor`, igual que en los jobs.
 - **Saldo de la key** (`GET /v1/platform-admin/ai/key`): `GET https://openrouter.ai/api/v1/key`
   (tope, restante, usado). Endpoint aparte: cambiar el período no vuelve a llamar a OpenRouter.
 - **Control por organización** (`POST /v1/platform-admin/organizations/:id/ai`), guardado en el grupo

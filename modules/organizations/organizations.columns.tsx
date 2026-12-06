@@ -1,7 +1,12 @@
 import type { ColumnDef } from '@tanstack/react-table'
-import { Badge, Group, Text, Tooltip } from '@mantine/core'
+import { Group, Text, Tooltip } from '@mantine/core'
 import type { Organization } from '@/app/types/payload-types'
 import { activeStatusColumn } from '@/components/ui/activeStatusColumn'
+import { StatusBadge } from '@/components/ui/StatusBadge'
+import {
+  AI_ORGANIZATION_STATUS_TONES,
+  AI_SUSPENDED_SHORT_LABEL,
+} from '@/modules/platform-ai/ai-status-labels'
 import { RowActions } from './components/RowActions'
 
 export type OrganizationListRow = Organization & {
@@ -25,9 +30,14 @@ export function getOrganizationsColumns(
           <Text size="sm">{row.original.name}</Text>
           {row.original.ai_suspended && (
             <Tooltip label="Se gestiona en Inteligencia artificial">
-              <Badge color="red" variant="light" size="sm">
-                IA suspendida
-              </Badge>
+              {/* StatusBadge does not forward a ref: the span anchors the tooltip and takes focus. */}
+              <span tabIndex={0} style={{ display: 'inline-block', flexShrink: 0 }}>
+                <StatusBadge
+                  tone={AI_ORGANIZATION_STATUS_TONES.suspended}
+                  label={AI_SUSPENDED_SHORT_LABEL}
+                  size="sm"
+                />
+              </span>
             </Tooltip>
           )}
         </Group>

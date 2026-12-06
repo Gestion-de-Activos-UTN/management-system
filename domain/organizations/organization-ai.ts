@@ -52,13 +52,16 @@ export async function updateOrganizationAi(
   const suspending = input.suspended && !before.suspended
   if (suspending && !input.reason)
     throw new AdminDomainError('reason_required', 400, 'Suspender la IA requiere un motivo.')
+  // The reason belongs to the suspension event: changing it later would be an unaudited edit.
+  if (input.reason !== undefined && !suspending)
+    throw new AdminDomainError(
+      'reason_not_applicable',
+      400,
+      'El motivo solo se indica al suspender la IA.'
+    )
   const after: OrganizationAiSettings = {
     suspended: input.suspended,
-    suspended_reason: !input.suspended
-      ? null
-      : suspending
-        ? input.reason!
-        : (input.reason ?? before.suspended_reason),
+    suspended_reason: suspending ? input.reason! : input.suspended ? before.suspended_reason : null,
     suspended_at: !input.suspended
       ? null
       : suspending

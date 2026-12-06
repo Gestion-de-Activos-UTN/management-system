@@ -5,7 +5,7 @@ import {
   assetEvidence,
   controlContext,
   controlFingerprint,
-  controlsWithDeficiencies,
+  listedDeficiencyControls,
   sanitizeHostname,
   technicalFingerprint,
   type AssetEvidenceInput,
@@ -85,8 +85,37 @@ test('huella material: solo motivos de la lista deficiencias; pendientes no cuen
   })
   const base = fingerprint([row('1')])
   assert.equal(fingerprint([row('1'), row('9', { asset_type: 'mobile' }, [pending])]), base)
-  assert.deepEqual(controlsWithDeficiencies([row('9', {}, [pending])]), [])
-  assert.deepEqual(controlsWithDeficiencies([row('1')]), ['A.8.13'])
+  assert.deepEqual(listedDeficiencyControls([row('9', {}, [pending])]), [])
+  assert.deepEqual(listedDeficiencyControls([row('1')]), ['A.8.13'])
+})
+
+test('controles explicables: los mismos que lista Deficiencias, en su orden', () => {
+  const low = reason('asset:1', { priority: 'low', class: 'improvement' })
+  const subordinate = reason('asset:1', { subordinate_to: 'asset:1|A.8.13|A.8.13.backup' })
+  // Solo bajos o solo subordinados: la UI no los lista, así que no se explican.
+  assert.deepEqual(listedDeficiencyControls([row('1', {}, [low])]), [])
+  assert.deepEqual(listedDeficiencyControls([row('1', {}, [subordinate])]), [])
+  // Un motivo bajo junto a uno medio en otra fila del mismo control sí lo lista.
+  assert.deepEqual(
+    listedDeficiencyControls([
+      row('1', {}, [low]),
+      row('2', {}, [reason('asset:2', { priority: 'medium' })]),
+    ]),
+    ['A.8.13']
+  )
+  // Prioridad primero, después importancia (A.8.2=8 > A.8.13=4 > A.5.25=1), después la clave.
+  const at = (control_key: string, priority: Reason['priority']) =>
+    row(control_key, { control_key }, [reason(`asset:${control_key}`, { priority })])
+  assert.deepEqual(
+    listedDeficiencyControls([
+      at('A.5.25', 'medium'),
+      at('A.8.13', 'medium'),
+      at('A.8.2', 'medium'),
+      at('A.8.22', 'medium'),
+      at('A.5.15', 'critical'),
+    ]),
+    ['A.5.15', 'A.8.2', 'A.8.13', 'A.8.22', 'A.5.25']
+  )
 })
 
 const asset: AssetEvidenceInput = {

@@ -2,7 +2,15 @@ import { createHash } from 'node:crypto'
 import { auditCanonicalJson } from '@/domain/audit/canonical'
 import { byCodePoint } from '@/domain/risk/answer-evidence'
 import type { Criticality } from '@/domain/risk/constants'
-import type { Reason } from '@/domain/risk/priority'
+import { CONTROL_IMPORTANCE } from '@/domain/risk/deficiency-index'
+import {
+  PRIORITY_RANK,
+  listedPriority,
+  maxPriority,
+  type Priority,
+  type Reason,
+} from '@/domain/risk/priority'
+import { byControlKey } from '@/domain/risk/risk-lists'
 import type { MaturityLevel } from '@/domain/organizations/maturity'
 
 // Fingerprints of the LLM layer (documentation/planes/capa-llm §1.2 and §2.3). Each one hashes
@@ -67,9 +75,27 @@ function fact(reason: Reason): ReasonFact {
   }
 }
 
-/** Controls that have at least one deficiency-list reason: only those get an explanation. */
-export function controlsWithDeficiencies(rows: readonly ContributionRow[]): string[] {
-  return [...new Set(rows.filter(row => deficiencyReasons(row).length).map(row => row.control_key))]
+/**
+ * Controls the Deficiencias list shows (same rule as buildRiskLists: listedPriority), most relevant
+ * first: priority, then control importance, then key. Only those get an explanation; low-only or
+ * subordinate-only controls would be paid for and never seen.
+ */
+export function listedDeficiencyControls(rows: readonly ContributionRow[]): string[] {
+  const top = new Map<string, Priority>()
+  for (const row of rows) {
+    const priority = listedPriority((row.reasons ?? []) as Reason[])
+    if (!priority) continue
+    const known = top.get(row.control_key)
+    top.set(row.control_key, known ? maxPriority(known, priority) : priority)
+  }
+  return [...top]
+    .sort(
+      ([a, left], [b, right]) =>
+        PRIORITY_RANK[right] - PRIORITY_RANK[left] ||
+        (CONTROL_IMPORTANCE[b] ?? 0) - (CONTROL_IMPORTANCE[a] ?? 0) ||
+        byControlKey(a, b)
+    )
+    .map(([controlKey]) => controlKey)
 }
 
 export function controlContext(

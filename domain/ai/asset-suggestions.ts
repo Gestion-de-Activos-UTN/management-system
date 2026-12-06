@@ -4,7 +4,7 @@ import type { AiRequest, Asset } from '@/app/types/payload-types'
 import { inferDeviceCategory, type DeviceInference } from '@/domain/assets/inferDeviceCategory'
 import { organizationFeatures } from '@/domain/subscriptions/features'
 import { aiConfig, organizationAiConfig, type AiConfig } from './config'
-import { isBlockingFailure, recordAiRequest, requestsToday } from './ai-requests'
+import { isBlockingFailure, recordAiRequest, requestsToday, stopsRun } from './ai-requests'
 import { assetEvidence, technicalFingerprint, type EvidenceSignal } from './fingerprints'
 import { AiError, type ChatJsonDeps } from './openrouter'
 import {
@@ -263,6 +263,8 @@ export async function suggestAssetTypesJob(payload: Payload, deps: AssetJobDeps 
       })
       if (result instanceof AiError) summary.failed += 1
       else summary.suggested += 1
+      // The remaining organizations would fail the same way and spend their cap for nothing.
+      if (stopsRun(payload, 'suggest-asset-types', result)) return summary
     }
   }
   return summary

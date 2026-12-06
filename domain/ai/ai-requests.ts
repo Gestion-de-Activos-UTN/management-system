@@ -2,7 +2,7 @@ import type { Payload } from 'payload'
 import type { AiRequest } from '@/app/types/payload-types'
 import { addAuditEvent } from '@/domain/audit/builder'
 import { withTransaction } from '@/domain/with-transaction'
-import { AiError, TRANSIENT_AI_ERRORS, type AiUsage } from './openrouter'
+import { AiError, KEY_LEVEL_AI_ERRORS, TRANSIENT_AI_ERRORS, type AiUsage } from './openrouter'
 
 // Shared persistence of the LLM layer: every request that reached OpenRouter is one ai-requests
 // row plus one ai_processing AuditLog event, in the same transaction ("no audit, no change").
@@ -13,7 +13,12 @@ export const ACCOUNT_FAILURE_BLOCK_MS = 60 * 60 * 1000
 
 export type AiRequestKind = AiRequest['kind']
 
-/** Requests of one use made today (UTC) by an organization, for the daily cap. */
+/**
+ * Requests of one use made today (UTC) by an organization, for the daily cap. Failures of the key
+ * or the model are not the organization's consumption and do not count.
+ * Counted, then spent without a lock: safe only while each job runs exclusively (payload.config.ts)
+ * and counts its own kind. Calling it from a concurrent path needs a lock or a counter row.
+ */
 export async function requestsToday(
   payload: Payload,
   organizationId: string,
@@ -29,9 +34,22 @@ export async function requestsToday(
       organization: { equals: organizationId },
       kind: { equals: kind },
       createdAt: { greater_than_equal: start.toISOString() },
+      // Never not_in alone: NULL NOT IN (...) is NULL in PostgreSQL and would drop generated rows.
+      or: [{ error_code: { exists: false } }, { error_code: { not_in: [...KEY_LEVEL_AI_ERRORS] } }],
     },
   })
   return totalDocs
+}
+
+/**
+ * Logs and tells the job to stop the whole run: the key or the model fails for everyone.
+ * ponytail: one failed request per run while the key is down; add a global breaker if that is too
+ * noisy in the audit log.
+ */
+export function stopsRun(payload: Payload, job: string, result: unknown): result is AiError {
+  if (!(result instanceof AiError) || !KEY_LEVEL_AI_ERRORS.has(result.kind)) return false
+  payload.logger.error({ job, error_code: result.kind }, `[ai] ${job} detenido: ${result.kind}`)
+  return true
 }
 
 /** A content failure blocks its fingerprint for 24 h, an account one 1 h; transient ones never. */

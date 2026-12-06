@@ -19,7 +19,7 @@ import { ExplanationSchema, validateExplanation, type Explanation } from './vali
 // identity, IP, hostname, person, organization name or free text ever reaches the model.
 
 /** Bump when the instructions change: it is part of the fingerprint. */
-export const EXPLANATION_PROMPT_VERSION = 'explanation-v2'
+export const EXPLANATION_PROMPT_VERSION = 'explanation-v3'
 
 const MATURITY_LABEL: Record<MaturityLevel, string> = {
   initial: 'Inicial',
@@ -39,6 +39,7 @@ Reglas obligatorias:
 - No agregues detalles que la opción elegida no dice (por ejemplo, "varios administradores" no implica que compartan la misma clave). Si un detalle importa y no está, plantéalo como algo a verificar.
 - No menciones otros controles que el del bloque de datos.
 - La prioridad ya está decidida por SIAM: no la cambies ni la discutas.
+- Centra la explicación en los motivos de prioridad Media o superior. Los de prioridad Baja y los que son consecuencia de otro motivo menciónalos solo como complemento, si aportan.
 - Adapta las acciones al nivel de madurez según el diccionario. Si el nivel es "Desconocido", da acciones generales y sugiere completar el perfil de madurez en la configuración de la organización; nunca supongas "Avanzado".
 - Una acción recomendada no resuelve nada por sí misma: no digas que algo queda resuelto.
 

@@ -8,6 +8,7 @@ import { manualResult, member, seedRiskOrganization } from '@/domain/risk/risk-i
 import { latestRiskEvaluationEndpoint } from '@/endpoints/risk'
 import type { LatestRiskResponse } from '@/modules/risk/service'
 import { onIntegrationTeardown } from '@/testing/integration-teardown'
+import { requestsToday } from './ai-requests'
 import type { AiConfig } from './config'
 import { explainControlsJob } from './explanations'
 import { suggestAssetTypesJob } from './asset-suggestions'
@@ -158,9 +159,8 @@ test('explain-controls: un fallo de contenido bloquea 24 h y deja el estado unav
   assert.equal(failedEvents.length, transient.failed * 2)
 })
 
-test('suggest-asset-types: tope propio por uso y sin tocar confirmed_type', async () => {
-  const payload = await getPayload({ config })
-  const { organizationId, office, server } = await seed(payload)
+/** Two unconfirmed assets the heuristic is unsure about: candidates for a suggestion. */
+async function seedUnknownAssets(payload: Payload, seeded: Awaited<ReturnType<typeof seed>>) {
   for (const hostname of ['unknown-a', 'unknown-b'])
     await payload.create({
       collection: 'assets',
@@ -168,9 +168,9 @@ test('suggest-asset-types: tope propio por uso y sin tocar confirmed_type', asyn
       context: { systemJob: true },
       data: {
         asset_id: `ai-${hostname}-${Math.random().toString(36).slice(2)}`,
-        agent: (server.agent as string) ?? undefined,
-        office: office.id,
-        organization: organizationId,
+        agent: (seeded.server.agent as string) ?? undefined,
+        office: seeded.office.id,
+        organization: seeded.organizationId,
         ip: `10.0.0.${hostname === 'unknown-a' ? 21 : 22}`,
         hostname,
         status: 'active',
@@ -178,6 +178,60 @@ test('suggest-asset-types: tope propio por uso y sin tocar confirmed_type', asyn
         services: [{ port: 80, state: 'open', product: 'nginx' }],
       },
     })
+}
+
+test('explain-controls: una falla de la key corta toda la corrida y no gasta el tope', async () => {
+  const payload = await getPayload({ config })
+  const first = await seed(payload)
+  const second = await seed(payload)
+  const organizationIds = [first.organizationId, second.organizationId]
+  let calls = 0
+  const summary = await explainControlsJob(payload, {
+    config: config_(),
+    organizationIds,
+    now: later(),
+    explain: async () => {
+      calls += 1
+      throw new AiError('account', 'stub', usage)
+    },
+  })
+  // One request reaches OpenRouter; the other organization is never tried.
+  assert.equal(calls, 1)
+  assert.equal(summary.failed, 1)
+  for (const organizationId of organizationIds)
+    assert.equal(await requestsToday(payload, organizationId, 'control_explanation', new Date()), 0)
+  // The failed request is still recorded and audited: the data already left SIAM.
+  const rows = [
+    ...(await requests(payload, first.organizationId, 'control_explanation')).docs,
+    ...(await requests(payload, second.organizationId, 'control_explanation')).docs,
+  ]
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].error_code, 'account')
+})
+
+test('suggest-asset-types: sin proveedor ZDR corta la corrida y no gasta el tope', async () => {
+  const payload = await getPayload({ config })
+  const seeded = await seed(payload)
+  await seedUnknownAssets(payload, seeded)
+  let calls = 0
+  const summary = await suggestAssetTypesJob(payload, {
+    config: config_(2),
+    organizationIds: [seeded.organizationId],
+    suggest: async () => {
+      calls += 1
+      throw new AiError('no_compliant_provider', 'stub', usage)
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(summary.failed, 1)
+  assert.equal(await requestsToday(payload, seeded.organizationId, 'asset_type', new Date()), 0)
+})
+
+test('suggest-asset-types: tope propio por uso y sin tocar confirmed_type', async () => {
+  const payload = await getPayload({ config })
+  const seeded = await seed(payload)
+  const { organizationId } = seeded
+  await seedUnknownAssets(payload, seeded)
   const suggest = async () => ({
     output: { type: 'server' as const, confidence: 'low' as const, signals: ['port:tcp:80'] },
     usage,

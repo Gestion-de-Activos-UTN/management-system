@@ -6,7 +6,7 @@ const DailyLimit = z.number().int().min(0).max(10_000).nullable()
 
 export const OrganizationAiUpdateSchema = z.object({
   suspended: z.boolean(),
-  /** Required when the organization goes from active to suspended (checked by the domain). */
+  /** Only, and required, when the organization goes from active to suspended (checked by the domain). */
   reason: z
     .string()
     .trim()
