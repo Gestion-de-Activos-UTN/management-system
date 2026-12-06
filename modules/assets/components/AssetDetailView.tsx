@@ -57,6 +57,8 @@ import {
   inferDeviceCategory,
 } from '../inferDeviceCategory'
 import { StatusBadge } from '@/components/ui/StatusBadge'
+import { useAssetTypeSuggestion } from '../hooks/use-asset-type-suggestion'
+import { AssetTypeSuggestionNote } from './AssetTypeSuggestionNote'
 import {
   AssessmentExclusionFields,
   AssessmentScopeHint,
@@ -67,12 +69,15 @@ import {
 // 05 "qué no asumir"), así que sin señal clara mostramos ayuda genérica en vez de nada.
 function IdentificationHelpCard({ asset }: { asset: Asset }) {
   const inference = inferDeviceCategory(asset)
+  const suggestion = useAssetTypeSuggestion(String(asset.id)).data
+  const origin = suggestion && <AssetTypeSuggestionNote suggestion={suggestion} />
 
   if (inference.tier === 'unknown' || !inference.category) {
     return (
       <Card withBorder padding="lg">
         <Stack gap="sm">
           <Text fw={600}>Ayuda para la identificación</Text>
+          {origin}
           <Text size="sm" c="dimmed">
             No hay suficientes datos técnicos para inferir un tipo de dispositivo. Pasos generales
             para identificarlo manualmente:
@@ -97,6 +102,7 @@ function IdentificationHelpCard({ asset }: { asset: Asset }) {
             {tier === 'likely' ? 'Probable' : 'Posible'}: {DEVICE_CATEGORY_LABEL[category]}
           </Badge>
         </Group>
+        {origin}
         <Text size="xs" c="dimmed">
           Basado en {signals.join(', ')} — una estimación, no un hecho. Verifícala con los pasos
           siguientes.

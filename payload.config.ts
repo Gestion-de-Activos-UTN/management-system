@@ -28,6 +28,8 @@ import { AssessmentAnswers } from './collections/AssessmentAnswers'
 import { ComplianceResults } from './collections/ComplianceResults'
 import { RiskEvaluations } from './collections/RiskEvaluations'
 import { RiskContributions } from './collections/RiskContributions'
+import { AiRequests } from './collections/AiRequests'
+import { explainControlsJob } from './domain/ai/explanations'
 import { Tasks } from './collections/Tasks'
 import { PortalMessages } from './collections/PortalMessages'
 import { PortalMessageReceipts } from './collections/PortalMessageReceipts'
@@ -50,6 +52,8 @@ import { nonNetworkAssetReviewEndpoint } from './endpoints/nonNetworkAssetReview
 import { inventorySnapshotNameEndpoint, scanReportNameEndpoint } from './endpoints/evidenceNames'
 import { assetIdentifyEndpoint } from './endpoints/assetIdentify'
 import { assetUnidentifyEndpoint } from './endpoints/assetUnidentify'
+import { assetTypeSuggestionEndpoint } from './endpoints/assetTypeSuggestion'
+import { suggestAssetTypesJob } from './domain/ai/asset-suggestions'
 import { assetBusinessEndpoint } from './endpoints/assetBusiness'
 import { agingSweepEndpoint, expireRawScanPayloadsEndpoint } from './endpoints/internalJobs'
 import { agingSweep } from './domain/inventories/agingSweep'
@@ -73,6 +77,8 @@ import { officeAgentSummaryEndpoint } from './endpoints/officeAgentSummary'
 import { dashboardMetricsEndpoint } from './endpoints/dashboardMetrics'
 import { platformDashboardEndpoint } from './endpoints/platformDashboard'
 import { platformOrganizationEndpoints } from './endpoints/platformOrganizations'
+import { platformAiEndpoints } from './endpoints/platformAi'
+import { AiSettings } from './globals/AiSettings'
 import { agentRevokeEndpoint } from './endpoints/agentRevoke'
 import { expireRawScanPayloads } from './domain/inventories/expireRawScanPayloads'
 import { reconcileExpiredAssessments } from './domain/assessments/reconcileExpiredAssessments'
@@ -120,6 +126,7 @@ export default buildConfig({
   loggingLevels: {
     AuthenticationError: 'info',
   },
+  globals: [AiSettings],
   collections: [
     Organizations,
     Offices,
@@ -140,6 +147,7 @@ export default buildConfig({
     ComplianceResults,
     RiskEvaluations,
     RiskContributions,
+    AiRequests,
     Tasks,
     PortalMessages,
     PortalMessageReceipts,
@@ -164,6 +172,7 @@ export default buildConfig({
     inventorySnapshotNameEndpoint,
     assetIdentifyEndpoint,
     assetUnidentifyEndpoint,
+    assetTypeSuggestionEndpoint,
     assetBusinessEndpoint,
     agingSweepEndpoint,
     expireRawScanPayloadsEndpoint,
@@ -181,6 +190,7 @@ export default buildConfig({
     dashboardMetricsEndpoint,
     platformDashboardEndpoint,
     ...platformOrganizationEndpoints,
+    ...platformAiEndpoints,
     agentRevokeEndpoint,
     // Specific bulk routes must precede /v1/assessments/:id/* or Payload treats "bulk" as an id.
     bulkAssessmentPreviewEndpoint,
@@ -326,6 +336,36 @@ export default buildConfig({
         }),
       },
       {
+        // Capa LLM (docs/ai-layer.md): off until SIAM_AI_EXPLANATION_MODEL is set. One run at a time,
+        // so the daily cap is counted without races.
+        slug: 'explain-controls',
+        label: 'Generate AI control explanations',
+        inputSchema: [],
+        outputSchema: [
+          { name: 'organizations', type: 'number', required: true },
+          { name: 'generated', type: 'number', required: true },
+          { name: 'failed', type: 'number', required: true },
+        ],
+        concurrency: { key: () => 'ai:explain-controls', exclusive: true },
+        schedule: [{ cron: '0 */10 * * * *', queue: 'ai' }],
+        handler: async ({ req }) => ({ output: await explainControlsJob(req.payload) }),
+      },
+      {
+        // Capa LLM: off until SIAM_AI_ASSET_MODEL is set. Never inside ingestion, which must answer
+        // before the agent's timeout.
+        slug: 'suggest-asset-types',
+        label: 'Suggest asset types with AI',
+        inputSchema: [],
+        outputSchema: [
+          { name: 'organizations', type: 'number', required: true },
+          { name: 'suggested', type: 'number', required: true },
+          { name: 'failed', type: 'number', required: true },
+        ],
+        concurrency: { key: () => 'ai:suggest-asset-types', exclusive: true },
+        schedule: [{ cron: '0 5-59/10 * * * *', queue: 'ai' }],
+        handler: async ({ req }) => ({ output: await suggestAssetTypesJob(req.payload) }),
+      },
+      {
         slug: 'reconcile-expired-asset-exclusions',
         label: 'Reinclude assets with expired assessment exclusions',
         inputSchema: [],
@@ -345,6 +385,8 @@ export default buildConfig({
       { cron: '0 * * * * *', queue: 'maintenance', limit: 5 },
       // Risk recalculations are queued by domain events; the task's concurrency key collapses bursts.
       { cron: '*/15 * * * * *', queue: 'risk', limit: 10 },
+      // AI jobs schedule themselves every 10 minutes; each run walks every organization.
+      { cron: '30 * * * * *', queue: 'ai', limit: 2 },
     ],
   },
   // Single-worker startup recovery; disable SIAM_JOB_RECOVERY_ON_START for shared workers.

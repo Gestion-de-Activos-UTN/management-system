@@ -60,6 +60,8 @@ export default function OrganizationsPage() {
         online_agent_count:
           operationalSummary.data?.counts.agents[String(organization.id)]?.online ??
           (operationalSummary.isError ? null : 0),
+        ai_suspended:
+          operationalSummary.data?.ai_suspended?.includes(String(organization.id)) ?? false,
       })),
     [data, operationalSummary.data, operationalSummary.isError]
   )

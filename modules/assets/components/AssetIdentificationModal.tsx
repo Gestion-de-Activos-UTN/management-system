@@ -14,6 +14,8 @@ import {
   UNKNOWN_IDENTIFICATION_VALUE,
 } from '../schema'
 import { useIdentifyAsset } from '../hooks/use-identify-asset'
+import { useAssetTypeSuggestion } from '../hooks/use-asset-type-suggestion'
+import { AssetTypeSuggestionNote } from './AssetTypeSuggestionNote'
 import { SCANNED_ASSET_TYPE_OPTIONS } from '@/domain/assets/asset-types'
 import { memberCoversOffice, type OrgMember } from '@/modules/users/service'
 import { MemberSelect } from '@/modules/users/components/MemberSelect'
@@ -31,6 +33,7 @@ export function AssetIdentificationModal({
   onClose: () => void
 }) {
   const identify = useIdentifyAsset()
+  const suggestion = useAssetTypeSuggestion(String(asset.id)).data
   const suggestedType =
     asset.inferred_type && asset.inferred_type !== 'unknown' ? asset.inferred_type : null
   const {
@@ -38,6 +41,8 @@ export function AssetIdentificationModal({
     handleSubmit,
     reset,
     watch,
+    setValue,
+    getFieldState,
     formState: { errors },
   } = useForm<AssetIdentificationForm>({
     // Errores mientras se escribe (p. ej. caracteres no permitidos en alias o ubicación).
@@ -72,6 +77,13 @@ export function AssetIdentificationModal({
   useEffect(() => {
     if (!opened) reset()
   }, [opened, reset])
+
+  // Heuristic and AI disagree: no type is preselected, the person chooses (capa-llm §2.6).
+  const disagree = suggestion?.origin === 'disagree'
+  useEffect(() => {
+    if (opened && disagree && !asset.confirmed_type && !getFieldState('confirmed_type').isDirty)
+      setValue('confirmed_type', null as unknown as AssetIdentificationForm['confirmed_type'])
+  }, [opened, disagree, asset.confirmed_type, getFieldState, setValue])
 
   const submit = handleSubmit(formValue => {
     const identification = normalizeAssetIdentificationForm(formValue)
@@ -110,6 +122,7 @@ export function AssetIdentificationModal({
             {suggestionMessage} Revisa la clasificación y completa la información de negocio
             disponible.
           </Text>
+          {suggestion && <AssetTypeSuggestionNote suggestion={suggestion} />}
           <Collapse in={authorizationStatus === 'unauthorized'}>
             <Text size="sm" c="orange.8">
               Un dispositivo no autorizado no tiene responsable ni criticidad de negocio asignados.

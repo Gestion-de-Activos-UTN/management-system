@@ -214,13 +214,17 @@ describe('itemAction', () => {
       '/portal/inventory?nonNetworkAsset=7&asOrganization=org-9'
     )
     assert.equal(
-      itemAction(item({ kind: 'office', id: 'o1', label: 'Palermo', affected_assets: 2 }, [{}]))
-        ?.href,
+      itemAction(
+        item({ kind: 'office', id: 'o1', label: 'Palermo', affected_assets: 2, assets: [] }, [{}])
+      )?.href,
       '/portal/inventory?officeId=o1'
     )
     assert.equal(
-      itemAction(item({ kind: 'organization', id: 'org', label: 'Org', affected_assets: 2 }, [{}]))
-        ?.href,
+      itemAction(
+        item({ kind: 'organization', id: 'org', label: 'Org', affected_assets: 2, assets: [] }, [
+          {},
+        ])
+      )?.href,
       '/portal/inventory'
     )
     // A key without a prefix has no page: no link rather than a broken one.
@@ -240,7 +244,7 @@ describe('itemAction', () => {
     assert.equal(
       itemAction(
         item(
-          { kind: 'office', id: 'o1', label: 'P', affected_assets: 0 },
+          { kind: 'office', id: 'o1', label: 'P', affected_assets: 0, assets: [] },
           [{ reason_code: 'agent_missing' }],
           'A.8.16'
         )

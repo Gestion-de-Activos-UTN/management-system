@@ -1,5 +1,5 @@
 import type { ColumnDef } from '@tanstack/react-table'
-import { Text, Tooltip } from '@mantine/core'
+import { Badge, Group, Text, Tooltip } from '@mantine/core'
 import type { Organization } from '@/app/types/payload-types'
 import { activeStatusColumn } from '@/components/ui/activeStatusColumn'
 import { RowActions } from './components/RowActions'
@@ -8,6 +8,7 @@ export type OrganizationListRow = Organization & {
   active_office_count: number | null
   active_agent_count: number | null
   online_agent_count: number | null
+  ai_suspended: boolean
 }
 
 export function getOrganizationsColumns(
@@ -16,7 +17,22 @@ export function getOrganizationsColumns(
   onEdit: (organization: Organization) => void
 ): ColumnDef<OrganizationListRow, unknown>[] {
   return [
-    { accessorKey: 'name', header: 'Nombre' },
+    {
+      accessorKey: 'name',
+      header: 'Nombre',
+      cell: ({ row }) => (
+        <Group gap="xs" wrap="nowrap">
+          <Text size="sm">{row.original.name}</Text>
+          {row.original.ai_suspended && (
+            <Tooltip label="Se gestiona en Inteligencia artificial">
+              <Badge color="red" variant="light" size="sm">
+                IA suspendida
+              </Badge>
+            </Tooltip>
+          )}
+        </Group>
+      ),
+    },
     {
       accessorKey: 'active_office_count',
       header: 'Oficinas activas',

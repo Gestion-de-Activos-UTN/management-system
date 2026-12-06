@@ -34,6 +34,7 @@ export const AUDIT_CATEGORIES = {
   data_access: 'Acceso a información sensible',
   exports: 'Exportaciones',
   ai_processing: 'Envíos a IA',
+  ai_configuration: 'Configuración de IA',
   maintenance: 'Mantenimiento y conservación',
 } as const
 
@@ -86,6 +87,7 @@ export const AUDIT_CATEGORY_SECTION = {
   data_access: 'audit',
   exports: 'audit',
   ai_processing: 'ai',
+  ai_configuration: 'ai',
   maintenance: 'system',
 } as const satisfies Record<AuditCategoryCode, AuditSectionCode>
 
@@ -130,6 +132,7 @@ export const AUDIT_ENTITY_TYPES = [
   'audit_log',
   'export',
   'ai_request',
+  'platform_setting',
   'job',
   'operation',
 ] as const
@@ -410,6 +413,20 @@ export const AUDIT_ACTIONS = [
   action('audit.export', 'exports', 'Exportación de la bitácora', 'export'),
 
   // Envíos a IA (plan capa-llm)
+  action('organization.ai_suspend', 'ai_configuration', 'IA suspendida', 'organization'),
+  action('organization.ai_resume', 'ai_configuration', 'IA reanudada', 'organization'),
+  action(
+    'organization.ai_limits_change',
+    'ai_configuration',
+    'Topes diarios de IA modificados',
+    'organization'
+  ),
+  action(
+    'ai.default_limits_change',
+    'ai_configuration',
+    'Topes diarios de IA por defecto modificados',
+    'platform_setting'
+  ),
   action('ai.explanation_generated', 'ai_processing', 'Explicación generada por IA', 'ai_request'),
   action(
     'ai.asset_type_suggested',

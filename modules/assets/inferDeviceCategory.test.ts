@@ -149,3 +149,13 @@ test('inferDeviceCategory: conflicto directo de gateway no clasifica por heurís
   assert.equal(result.tier, 'unknown')
   assert.match(result.signals[0], /contradictoria/)
 })
+
+test('inferDeviceCategory: marca señales contradictorias cuando dos categorías pesan', () => {
+  const conflicting = inferDeviceCategory({
+    vendor: 'HP',
+    services: [{ port: 445, state: 'open' }],
+  })
+  assert.equal(conflicting.conflicting, true)
+  assert.equal(inferDeviceCategory({ services: [{ port: 9100, state: 'open' }] }).conflicting, false)
+  assert.equal(inferDeviceCategory({}).conflicting, false)
+})

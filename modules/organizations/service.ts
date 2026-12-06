@@ -23,6 +23,8 @@ export type OrganizationOperationalCounts = {
     offices: Record<string, number>
     agents: Record<string, { active: number; online: number }>
   }
+  /** Organizations with AI suspended from the platform «IA» section. */
+  ai_suspended: string[]
 }
 
 export function listOrganizations(params?: { asOrganization?: string }) {

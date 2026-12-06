@@ -1,2 +1,5 @@
 # Lo genera y reescribe ESLint (pnpm lint:prune); con Prettier cada vuelta cambiaría el formato.
 eslint-suppressions.json
+
+# Lo genera scripts/generate-grounding.ts; su test compara el archivo byte a byte.
+domain/ai/grounding.generated.ts

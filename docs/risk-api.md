@@ -9,8 +9,8 @@ Verificado contra el código el 2026-11-20 (fase 5 del [plan del índice de defi
 | Capa | Archivo | Responsabilidad |
 |---|---|---|
 | Contrato (tipos) | `modules/risk/service.ts` | Tipos `RiskEvaluationDTO`, `DeficiencyItemDTO`, `PendingItemDTO`, `Subject`, `ReasonDTO`, `LatestRiskResponse`, `RiskScope`, `RiskList` y la función `getLatestRisk`. No hay schema Zod compartido: la query se valida en el endpoint. |
-| Contrato (constantes) | `domain/risk/constants.ts` | Pesos de criticidad, umbrales de banda, versiones de motor y catálogo, tamaños de página. Las reglas de lectura `indexVisible` / `bandVisible` están en `domain/risk/deficiency-index.ts`. |
-| Endpoint de detalle | `endpoints/risk.ts` | `GET /v1/risk/latest`. Autenticación, permisos, feature flag, query, selección de vista, paginación, enmascarado y serialización. Registrado en `payload.config.ts` como `latestRiskEvaluationEndpoint`. |
+| Contrato (constantes) | `domain/risk/constants.ts` | Pesos de criticidad, umbrales de banda, versiones de motor y catálogo. Las reglas de lectura `indexVisible` / `bandVisible` están en `domain/risk/deficiency-index.ts`. |
+| Endpoint de detalle | `endpoints/risk.ts` | `GET /v1/risk/latest`. Autenticación, permisos, feature flag, query, selección de vista, enmascarado y serialización. Registrado en `payload.config.ts` como `latestRiskEvaluationEndpoint`. |
 | Endpoint de resumen | `endpoints/assessments.ts` (`securityReviewSummaryEndpoint`) | `GET /v1/security-review/summary`. Vive junto a las revisiones pero lee riesgo (§4.6). |
 | Alcance | `access/rbac/risk-scope.ts` | `canReadAssignedOfficeRisk`: quién puede pedir el consolidado en vivo. |
 | | `access/tenant/officeQueryError.ts` | Valida `office_id` contra el alcance del rol. |
@@ -37,7 +37,7 @@ Verificado contra el código el 2026-11-20 (fase 5 del [plan del índice de defi
 | | `collections/RiskContributions/index.ts` | Colección `risk-contributions`. |
 | Estado de servidor | `modules/risk/hooks/use-latest-risk.ts` | `useLatestRisk` (TanStack Query). |
 | | `modules/assessments/hooks/use-risk-summary.ts` | `useRiskSummary` (resumen del Panel y de Revisión de seguridad). |
-| UI | `app/portal/(protected)/risk-score/page.tsx`, `modules/risk/components/*`, `modules/risk/risk-controls.columns.tsx`, `modules/risk/risk-labels.ts`, `modules/risk/risk-calculation-message.ts` | Presentación. |
+| UI | `app/portal/(protected)/risk-score/page.tsx`, `modules/risk/components/*`, `modules/risk/risk-controls.ts`, `modules/risk/risk-labels.ts`, `modules/risk/risk-calculation-message.ts` | Presentación. |
 | Alcance en cliente | `modules/offices/office-risk-scope.ts`, `modules/offices/hooks/use-concrete-office-id.ts` | Resuelve qué `office_id` pedir. |
 
 Cadena de lectura: página → `useLatestRisk` → `getLatestRisk` → `httpClient` → `endpoints/risk.ts` → `assignedOfficeRisk` (consolidado en vivo) o `payload.find` sobre `risk-evaluations` y `risk-contributions` (vista persistida).
@@ -219,17 +219,14 @@ Prefijo `/api`. El cliente agrega `?asOrganization=` automáticamente en el port
 |---|---|---|
 | `office_id` | texto no vacío | Ver §3.3. |
 | `evaluation_id` | UUID | Evaluación concreta de la organización (sin `office_id`) o de la oficina indicada. |
-| `page` | entero ≥ 1 | Por defecto 1. |
-| `limit` | 10, 25 o 50 | Por defecto 25 (`RISK_PAGE_SIZES`, `RISK_DEFAULT_PAGE_SIZE`). Otro valor: `invalid_query`. |
-| `list` | `deficiencies` \| `pending` | Por defecto `deficiencies`. Otro valor: `invalid_query`. |
 
-No hay orden elegible: el servidor ordena ambas listas con un orden fijo (§5.5). Parámetros desconocidos, como un `sort` viejo, se ignoran.
+No hay paginación ni orden elegible: la respuesta trae las dos listas completas con un orden fijo (§5.5). Parámetros desconocidos, como un `sort`, `page` o `list` viejos, se ignoran.
 
 La query se valida **antes** de calcular el consolidado en vivo. Un valor inválido responde `400 { error: 'invalid_query' }` sin detalle.
 
 ### 4.3 Vistas y forma de la respuesta
 
-`LatestRiskResponse`: `{ scope?, recalculation?, evaluation, list, items, totals, pagination }`. `items` son `DeficiencyItemDTO[]` si `list` es `deficiencies` y `PendingItemDTO[]` si es `pending`; `totals = { deficiencies, pending }` es la cantidad de ítems de cada lista sobre toda la evaluación.
+`LatestRiskResponse`: `{ scope?, recalculation?, evaluation, deficiencies, pending, explanations? }`. `deficiencies` (`DeficiencyItemDTO[]`) y `pending` (`PendingItemDTO[]`) son las dos listas completas, con todos los sujetos rotulados. `explanations` solo viene en la última evaluación de organización (sin `office_id` ni `evaluation_id`, nunca en `assigned_offices`): por control, el estado de su explicación de IA (ver [ai-layer.md](ai-layer.md)). Si el estado de la IA no se puede leer, llega `{}` y la respuesta no falla.
 
 | Vista | Condición | `scope` | `evaluation.id` | `recalculation` |
 |---|---|---|---|---|
@@ -238,9 +235,7 @@ La query se valida **antes** de calcular el consolidado en vivo. Un valor invál
 | Oficina persistida | Con `office_id` permitido | `office` | uuid | Estado del alcance oficina |
 | Histórica | Con `evaluation_id` | `organization` u `office` | uuid | **Ausente** (`undefined`, no se serializa) |
 
-Sin evaluación en la vista persistida (alcance nunca evaluado) responde 200 con `evaluation: null`, `items: []`, `totals` en 0 y `pagination: { page, totalPages: 0, totalDocs: 0, hasNextPage: false }`. Con `evaluation_id` que no existe en ese alcance: 404 `evaluation_not_found`.
-
-`pagination`: `{ page, totalPages, totalDocs, hasNextPage }`. En la vista persistida `hasNextPage = page < totalPages`; en el consolidado, `page * limit < totalDocs`. Pedir una página más allá del final devuelve `items: []` con el `totalDocs` real.
+Sin evaluación en la vista persistida (alcance nunca evaluado) responde 200 con `evaluation: null`, `deficiencies: []` y `pending: []`. Con `evaluation_id` que no existe en ese alcance: 404 `evaluation_not_found`.
 
 ### 4.4 Forma exacta de los DTO
 
@@ -263,7 +258,7 @@ Sin evaluación en la vista persistida (alcance nunca evaluado) responde 200 con
 
 Ítems (contrato §7, `domain/risk/risk-lists.ts`):
 
-- `Subject`: `{ kind: 'asset', asset_key, asset_label, criticality }` o `{ kind: 'office' | 'organization', id, label, affected_assets }`. El sujeto sale del prefijo de la clave de los motivos: una declaración de organización u oficina, o una respuesta faltante de un control de ese alcance, es **un** ítem con la cantidad de equipos alcanzados.
+- `Subject`: `{ kind: 'asset', asset_key, asset_label, criticality }` o `{ kind: 'office' | 'organization', id, label, affected_assets, assets }`. El sujeto sale del prefijo de la clave de los motivos: una declaración de organización u oficina, o una respuesta faltante de un control de ese alcance, es **un** ítem con los equipos que alcanza: `assets` (`{ asset_key, asset_label, criticality }[]`, sin duplicados, de mayor a menor criticidad y luego por clave; rótulos resueltos solo dentro de la organización) y `affected_assets = assets.length`.
 - `ReasonDTO`: el `Reason` de `priority.ts` con el origen aplanado (`question_key`, `option_key`, `check_key`, `service_key`) y, en servicios pendientes, `previous` (antecedente D26 guardado en la evidencia del par).
 - `DeficiencyItemDTO`: `key`, `control_key`, `priority` (`medium`, `high` o `critical`; los motivos `low` solo aparecen dentro de otro ítem), `subject`, `compliance`, `status`, `reasons` (todos los del par, incluidos `low` y pendientes).
 - `PendingItemDTO`: `key`, `group` (`survey` para A.5.9, A.5.12 y A.8.16; `control` para el resto), `control_key`, `importance` (`null` en `survey`), `subject`, `reasons` (solo pendientes). Un par puede estar en las dos listas. A.8.16 es un ítem por oficina del alcance cuyo agente no reporta o no existe, a partir de `context.office_visibility`.
@@ -290,13 +285,13 @@ Definido en `endpoints/assessments.ts`; se documenta aquí porque lee riesgo. Re
 
 Derivación (`riskSummaryDTO`): `index` y `band` con las mismas reglas de enmascarado; `evaluated_percentage` = `coverage` (0 si es nula); `applicable_checks` = suma de `compliant`, `partially_effective`, `non_compliant` y `not_evaluable` de `counts.pairs` (un «No aplica» no es una comprobación por responder); `requires_attention` = `non_compliant` + `partially_effective`; `excluded_assets`, `unidentified_assets` y `authorization_pending_assets` salen de `counts.assets` y se muestran por separado porque se superponen.
 
-Orden de verificaciones: sesión (401); organización (400 `organization_context_required`); feature `security_assessments` apagado (403 `feature_disabled`). Luego, con `read_assigned` y sin `office_id`: feature `risk_score` apagado (403 `feature_disabled`) y consolidado en vivo (`risk_unavailable` 503 si falla). En otro caso, `officeQueryError` y la última evaluación persistida de la organización o la oficina. Sin evaluación, 200 con ceros, `visibility: 'undetermined'` e `index` y `band` en `null`. No acepta `evaluation_id` ni paginación.
+Orden de verificaciones: sesión (401); organización (400 `organization_context_required`); feature `security_assessments` apagado (403 `feature_disabled`). Luego, con `read_assigned` y sin `office_id`: feature `risk_score` apagado (403 `feature_disabled`) y consolidado en vivo (`risk_unavailable` 503 si falla). En otro caso, `officeQueryError` y la última evaluación persistida de la organización o la oficina. Sin evaluación, 200 con ceros, `visibility: 'undetermined'` e `index` y `band` en `null`. No acepta `evaluation_id`.
 
 ## 5. Reglas por operación
 
 ### 5.1 Lectura persistida
 
-Se busca la evaluación (`sort: -evaluated_at`, `limit: 1`) filtrada por organización, oficina (o `office` vacío) y, si se pidió, `id`. Sin `evaluation_id`, la evaluación mostrada es siempre la más reciente por `evaluated_at`. Luego se cargan **todas** las contribuciones de la evaluación (`pagination: false`), se arman las dos listas, se pagina en memoria y se resuelven los rótulos solo de los sujetos de la página y de las referencias de la evaluación (consultas `in` sobre `assets`, `non-network-assets` y `offices`, más el nombre de la organización, siempre filtradas por organización) (§5.5).
+Se busca la evaluación (`sort: -evaluated_at`, `limit: 1`) filtrada por organización, oficina (o `office` vacío) y, si se pidió, `id`. Sin `evaluation_id`, la evaluación mostrada es siempre la más reciente por `evaluated_at`. Luego se cargan **todas** las contribuciones de la evaluación (`pagination: false`), se arman las dos listas y se resuelven los rótulos de todos sus sujetos y de las referencias de la evaluación (consultas `in` sobre `assets`, `non-network-assets` y `offices`, más el nombre de la organización, siempre filtradas por organización) (§5.5).
 
 ### 5.2 Carga de evidencia (`calculateRiskForScope`)
 
@@ -323,15 +318,15 @@ Crea la evaluación (`evaluationFromPairs`) y luego una fila de `risk-contributi
 
 Un fallo de cálculo se registra (`req.payload.logger.error`), no se cachea y responde 503 `risk_unavailable` sin detalle. La caché es por proceso: varias instancias guardan cada una la suya y siguen siendo correctas porque el `token` se revisa en cada petición.
 
-### 5.5 Orden y paginación
+### 5.5 Orden
 
-`buildRiskLists` ordena **todos** los ítems antes de paginar, con rangos explícitos (nunca por texto):
+`buildRiskLists` ordena **todos** los ítems, con rangos explícitos (nunca por texto):
 - Deficiencias: prioridad ↓, importancia del control ↓, criticidad ↓, `control_key` ↑, clave del sujeto ↑.
 - Pendientes: primero el bloque `survey` (A.5.12, A.5.9, A.8.16); después importancia ↓, criticidad ↓, `control_key` ↑, clave del sujeto ↑.
 - La criticidad de un sujeto compartido es la del equipo más crítico que alcanza; solo ordena, nunca eleva la prioridad.
 - `control_key` en orden natural (`byControlKey`: `A.8.2` < `A.8.9/A.8.20` < `A.8.19`); las claves de sujeto, por código de carácter.
 
-Armado y paginación son en memoria sobre todas las filas de la evaluación (comentario `ponytail` en `endpoints/risk.ts`).
+El armado es en memoria sobre todas las filas de la evaluación y la respuesta lleva todos los ítems (comentario `ponytail` en `endpoints/risk.ts`: si una evaluación llega a miles de ítems, se agrega `?control=`).
 
 ## 6. Catálogo de errores
 
@@ -409,14 +404,17 @@ Las escrituras llevan comentarios `// AUDIT:` y `// NOTIFY:`. AuditLog y Notific
 ### 8.1 Cadena
 
 - Página: `app/portal/(protected)/risk-score/page.tsx`.
-- Componentes (`modules/risk/components/`): `RiskScopeExplanation`, `RiskAlerts`, `ControlCoverage`, `TopRiskAssets`, `RiskItemList`, `PriorityBadge`, `RiskBandBadge`, `RiskRobot`. Además `modules/risk/risk-controls.columns.tsx`, `risk-labels.ts` y `risk-calculation-message.ts`.
-- Listas: pestañas «Deficiencias (n)» y «Pendientes (n)» (`totals`). `RiskItemList` muestra cada ítem como un `Accordion` desplegable en el orden del servidor:
-  - fila: prioridad (`PriorityBadge`, con texto), control, sujeto («Organización: X · alcanza N equipos») y estado;
-  - detalle de una deficiencia: todos sus motivos de mayor a menor prioridad, incluidos los `low`, con su clase (`REASON_CLASS_LABEL`) y ajustes (`ADJUSTMENT_LABEL`); los subordinados van bajo su causa como «Consecuencia de: …»; los pendientes del mismo par van en «Además falta información» (vienen en el propio ítem);
-  - Pendientes: un `Accordion` por tramo de grupo de la página, bajo un título «Estado del relevamiento» o «Información de controles» (fuera del acordeón, para que las flechas recorran un grupo);
-  - acción: `itemAction` decide el enlace (revisiones, inventario del activo, de la oficina o general; ninguno para A.8.16) y conserva `asOrganization`;
+- Componentes (`modules/risk/components/`): `RiskScopeExplanation`, `RiskAlerts`, `RiskControls`, `ControlFacts`, `RiskItems` (`SurveyPending`, `RiskItemLines`), `ControlExplanation`, `TopRiskAssets`, `PriorityBadge`, `RiskBandBadge`, `RiskRobot`. Además `modules/risk/risk-controls.ts` (agrupación pura), `risk-labels.ts` y `risk-calculation-message.ts`.
+- Orden de la página: resumen, avisos, «Completa el relevamiento», «Controles», «Equipos con más deficiencias».
+- «Completa el relevamiento» (`SurveyPending`): los pendientes del grupo `survey` (A.5.12, A.5.9, A.8.16), sin acordeones; se oculta si no hay.
+- «Controles» (`RiskControls`): tabla de controles; la fila (o el nombre, que es el botón para teclado) abre el control completo en un `Drawer` a la derecha, con «Anterior» / «Siguiente» arriba para recorrer la tabla sin cerrarlo.
+  - `groupByControl` agrupa por control los ítems de Deficiencias y los pendientes del grupo `control`; orden: prioridad máxima ↓, importancia ↓, `byControlKey`. Se calcula con `useMemo` por respuesta.
+  - Filtro: «Con deficiencias» (por defecto), «Falta información», «Todos».
+  - Columnas: control, prioridad, importancia, deficiencia, información (porcentaje y comprobaciones; «Información limitada» es un ícono con ayuda, para no agrandar la fila) y alcance (`scopeSummary`: nunca «0 equipos» para una declaración de organización u oficina) con un chevron que indica que la fila se abre. `DataTable` `onRowClick` es solo atajo de mouse.
+  - Drawer: `ControlFacts` (importancia, deficiencia, información disponible, alcance, cada uno con su ayuda), explicación de IA (`ControlExplanation`), «En qué se basa» (un renglón por sujeto con todos sus motivos: pregunta y «Respondiste: X», prioridad si difiere, subordinados como «Consecuencia de: …», ajustes; un equipo muestra su criticidad; una declaración de organización u oficina lista «Alcanza N equipos:» con un chip por equipo, punto de color y criticidad, que lleva a su ficha; ocho visibles y «Ver los N») y «Falta información». Cinco renglones visibles y «Ver N más». Al cambiar de control vuelve al principio.
+  - acción: `itemAction` decide el enlace («Cambiar respuesta», inventario del activo, de la oficina o general; ninguno para A.8.16) y conserva `asOrganization`;
   - un estado vacío nunca afirma que todo está protegido.
-- Textos de motivo: `reasonLabel` devuelve `{ title, detail }`. Respuestas: opción y enunciado del catálogo. Servicios de red: «TCP 23» y `networkExplanation` (la misma fuente que Assessment), más el antecedente D26 con su fecha de observación o de evaluación.
+- Textos de motivo: `reasonLabel` devuelve `{ title, detail }` (lo usa también el prompt de IA); la página usa `reasonDisplay`, que para una respuesta pone el enunciado primero y «Respondiste: X» debajo. Servicios de red: «TCP 23» y `networkExplanation` (la misma fuente que Assessment), más el antecedente D26 con su fecha de observación o de evaluación.
 - Hook: `modules/risk/hooks/use-latest-risk.ts`.
 - Cliente: `modules/risk/service.ts`, que usa `lib/http-client.ts` contra `/api/v1/risk/latest`.
 
@@ -435,10 +433,10 @@ El Panel general y Revisión de seguridad leen el resumen por otra ruta: `useRis
 
 | Hook | Clave | Notas |
 |---|---|---|
-| `useLatestRisk(params)` | `['risk', 'latest', asOrganization, officeId, page ?? 1, limit, list ?? 'deficiencies', evaluationId]` | `refetchInterval` 3 s si `recalculation` es `pending`, `processing` u `outdated`; si no, 30 s; sin refetch con `evaluationId`. `placeholderData: keepPreviousData` mantiene la página visible mientras llega la siguiente. |
+| `useLatestRisk(params)` | `['risk', 'latest', asOrganization, officeId, evaluationId]` | `refetchInterval` 3 s si `recalculation` es `pending`, `processing` u `outdated`; si no, 30 s; sin refetch con `evaluationId`. |
 | `useRiskSummary(params)` | `['assessments', 'risk-summary', asOrganization, officeId]` | Mismo criterio de refetch (3 s / 30 s). Cuelga del prefijo `['assessments']`. |
 
-La página reinicia `page` a 1 al cambiar oficina, organización, evaluación, tamaño o lista (el servidor ordena toda la evaluación; no hay orden en el cliente), cierra los ítems abiertos al cambiar de página o lista, y muestra los avisos según `getRiskCalculationMessage(recalculation, hasEvaluation)`. El aviso no aparece en vista histórica.
+La página muestra los avisos según `getRiskCalculationMessage(recalculation, hasEvaluation)`. El aviso no aparece en vista histórica.
 
 ### 8.4 Invalidaciones
 
@@ -468,7 +466,7 @@ Verificados en el código; no son necesariamente defectos, pero conviene conocer
 2. **Resumen y permiso.** El resumen no consulta `canDo(..., 'risk-evaluations', 'read')`; `/v1/risk/latest` sí. Hoy todos los roles lo tienen, por lo que no hay diferencia observable.
 3. **Cálculo con el feature apagado.** Los trabajos se encolan y se ejecutan, y `createInventorySnapshot` recalcula, sin consultar `risk_score`. El feature solo cierra la lectura.
 4. **Enmascarado por `visibility`.** Depende solo de la cobertura; los equipos sin identificar se informan en `counts.assets` y no degradan ni ocultan el índice.
-5. **Listas en memoria.** Cada petición de la vista persistida carga todas las contribuciones de la evaluación y arma las dos listas antes de paginar (los rótulos, solo de la página); el consolidado en vivo además mantiene todas las comprobaciones en la caché. El costo crece con activos × controles aplicables. Es un límite documentado en el código.
+5. **Listas en memoria.** Cada petición de la vista persistida carga todas las contribuciones de la evaluación y arma las dos listas completas, con los rótulos de todos sus sujetos; el consolidado en vivo además mantiene todas las comprobaciones en la caché. El costo crece con activos × controles aplicables. Es un límite documentado en el código.
 6. **Consolidado en vivo: costo y frescura.** Cada fallo de caché ejecuta `calculateRiskForScope`: recorre todos los activos de las oficinas, todos los `compliance-results` vigentes de la organización (incluidos los resultados técnicos automáticos, que luego se descartan en memoria) y una consulta de agentes por oficina. La señal de caché depende solo de la última evaluación y del trabajo abiertos de la **organización**; vencimientos y latidos no cambian la señal, por lo que se reflejan al expirar el TTL de 60 s.
 7. **Frescura asimétrica.** La vista en vivo refleja vencimientos de respuestas y agentes silenciosos como máximo a los 60 s; la persistida, hasta el siguiente recálculo, que sin eventos es el job diario (`refresh-risk`, 03:45).
 8. **Estado de recálculo del consolidado.** `recalculation` es el del trabajo de organización, no el de las oficinas del OfficeManager; un trabajo de oficina en curso no se refleja.
@@ -494,15 +492,15 @@ Estado de cobertura automática; sin pruebas de extremo a extremo por ahora.
 | `domain/risk/automatic-evidence.test.ts` | A.5.9, A.5.12 y A.8.20 |
 | `domain/risk/control-efficacy.test.ts` | Reglas condicionales, `unknown` y `not_applicable`, política reforzada |
 | `domain/risk/catalog-v2/catalog.test.ts` | Validez del catálogo |
-| `domain/risk/risk-lists.test.ts` | Agrupación de declaraciones compartidas, `low` fuera de la lista, pares en ambas listas, bloque de relevamiento, A.8.16 por oficina del alcance, D26 en el motivo, orden natural y determinismo entre páginas |
+| `domain/risk/risk-lists.test.ts` | Agrupación de declaraciones compartidas, `low` fuera de la lista, pares en ambas listas, bloque de relevamiento, A.8.16 por oficina del alcance, D26 en el motivo, orden natural y determinismo |
 | `domain/risk/assigned-risk-cache.audit.test.ts` | Reutilización por señal, TTL, concurrencia, fallos, tope de 100 y orden de expulsión |
 | `domain/risk/assigned-office-risk.audit.test.ts` | Roles rechazados, membresía inactiva, alcance desde la membresía, estado compartido, sin caché dentro de una transacción |
 | `domain/risk/enqueueRiskRecalculation.test.ts` | Organización más oficinas distintas, eventos de organización, jobs desactivados |
 | `domain/risk/enqueueRiskRecalculation.integration.test.ts` | Una ráfaga deja como máximo un trabajo pendiente por alcance |
 | `domain/risk/delivery.audit.test.ts` | Encolado con la transacción del padre, reversión, recuperación al arrancar |
 | `domain/risk/recalculateRisk.integration.test.ts` | Persistencia de todos los pares, vencimiento, herencia de organización, políticas ajenas, oficina inactiva, alcance de un subconjunto de oficinas |
-| `endpoints/risk.integration.test.ts` | Aislamiento por organización y oficina, paginación inválida, ocultamiento de números (endpoint y REST, también con `select` parcial), Viewer con oficina obligatoria, Manager sin oficina |
-| `endpoints/assigned-office-risk.audit.integration.test.ts` | Consolidado con el motor (no promedio), sin escrituras, coincidencia con el resumen, conjuntos de oficina forjados, membresía vigente, feature, enmascarado, reutilización entre páginas, estado de recálculo, `risk_unavailable` |
+| `endpoints/risk.integration.test.ts` | Aislamiento por organización y oficina, `evaluation_id` inválido, ocultamiento de números (endpoint y REST, también con `select` parcial), Viewer con oficina obligatoria, Manager sin oficina |
+| `endpoints/assigned-office-risk.audit.integration.test.ts` | Consolidado con el motor (no promedio), sin escrituras, coincidencia con el resumen, conjuntos de oficina forjados, membresía vigente, feature, enmascarado, reutilización entre pedidos, estado de recálculo, `risk_unavailable` |
 | `endpoints/audit-fixes.audit.integration.test.ts` | Entrega transaccional del recálculo y reemplazo de trabajos (SEC-36, SEC-57, SEC-58) |
 | `modules/risk/risk-calculation-message.audit.test.ts` | Mensajes por estado de recálculo |
 | `modules/risk/risk-labels.test.ts` | Explicación para cada par que el motor puede producir |

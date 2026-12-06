@@ -3,10 +3,15 @@ import { z } from 'zod'
 import { assignedOfficeRisk, type RiskEvaluationView } from '@/domain/risk/assigned-office-risk'
 import { organizationFeatures } from '@/domain/subscriptions/features'
 import { canReadAssignedOfficeRisk } from '@/access/rbac/risk-scope'
-import { RISK_DEFAULT_PAGE_SIZE, RISK_PAGE_SIZES } from '@/domain/risk/constants'
 import { indexVisible } from '@/domain/risk/deficiency-index'
 import type { AssetIndex } from '@/domain/risk/evaluation-from-pairs'
 import { buildRiskLists, type ListRow, type SubjectRef } from '@/domain/risk/risk-lists'
+import {
+  loadExplanations,
+  organizationMaturity,
+  type ExplanationView,
+} from '@/domain/ai/explanations'
+import type { ContributionRow } from '@/domain/ai/fingerprints'
 import { getTenantContext } from '@/access/tenant/resolveTenantContext'
 import { canDo } from '@/access/rbac/permissions'
 import { officeQueryError } from '@/access/tenant/officeQueryError'
@@ -14,7 +19,6 @@ import { riskRecalculationStatus } from '@/domain/risk/recalculation-status'
 import type {
   LatestRiskResponse,
   RiskEvaluationDTO,
-  RiskList,
   RiskScope,
   Subject,
 } from '@/modules/risk/service'
@@ -25,12 +29,6 @@ const json = (body: unknown, status = 200) => Response.json(body, { status })
 const querySchema = z.object({
   office_id: z.string().min(1).optional(),
   evaluation_id: z.uuid().optional(),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce
-    .number()
-    .refine(value => (RISK_PAGE_SIZES as readonly number[]).includes(value))
-    .default(RISK_DEFAULT_PAGE_SIZE),
-  list: z.enum(['deficiencies', 'pending']).default('deficiencies'),
 })
 
 type Labels = ReadonlyMap<string, string>
@@ -110,8 +108,14 @@ const TOP_ASSETS = 10
 /** Assets whose own index is visible, highest first; ties by key so pages never reshuffle. */
 const topAssets = (row: Pick<RiskEvaluationView, 'asset_summary'>) =>
   row.asset_summary
-    .filter((item): item is AssetIndex & { index: number } => indexVisible(item.visibility) && item.index !== null)
-    .sort((a, b) => b.index - a.index || (a.asset_key < b.asset_key ? -1 : a.asset_key > b.asset_key ? 1 : 0))
+    .filter(
+      (item): item is AssetIndex & { index: number } =>
+        indexVisible(item.visibility) && item.index !== null
+    )
+    .sort(
+      (a, b) =>
+        b.index - a.index || (a.asset_key < b.asset_key ? -1 : a.asset_key > b.asset_key ? 1 : 0)
+    )
     .slice(0, TOP_ASSETS)
 
 /** Every asset and office the evaluation DTO names, so one label lookup serves it all. */
@@ -153,7 +157,8 @@ const evaluationDTO = (row: RiskEvaluationView, labels: Labels): RiskEvaluationD
       labels: Object.fromEntries(
         [...refs.assets, ...refs.offices.map(id => `office:${id}`)].map(key => [
           key,
-          labels.get(key) ?? (key.startsWith('office:') ? 'Oficina no disponible' : 'Activo no disponible'),
+          labels.get(key) ??
+            (key.startsWith('office:') ? 'Oficina no disponible' : 'Activo no disponible'),
         ])
       ),
     },
@@ -168,19 +173,33 @@ const evaluationDTO = (row: RiskEvaluationView, labels: Labels): RiskEvaluationD
   }
 }
 
-const subjectDTO = (subject: SubjectRef, labels: Labels, organizationId: string): Subject =>
-  subject.kind === 'asset'
-    ? { ...subject, asset_label: label(labels, subject.asset_key) }
-    : subject.kind === 'office'
-      ? { ...subject, label: labels.get(`office:${subject.id}`) ?? 'Oficina no disponible' }
-      : { ...subject, id: organizationId, label: labels.get('organization') ?? 'Organización' }
+const subjectDTO = (subject: SubjectRef, labels: Labels, organizationId: string): Subject => {
+  if (subject.kind === 'asset') return { ...subject, asset_label: label(labels, subject.asset_key) }
+  const assets = subject.assets.map(item => ({
+    ...item,
+    asset_label: label(labels, item.asset_key),
+  }))
+  return subject.kind === 'office'
+    ? {
+        ...subject,
+        assets,
+        label: labels.get(`office:${subject.id}`) ?? 'Oficina no disponible',
+      }
+    : {
+        ...subject,
+        assets,
+        id: organizationId,
+        label: labels.get('organization') ?? 'Organización',
+      }
+}
 
 /**
- * Both lists are built over every row of the evaluation (contracts §7): totals and the fixed order
- * never depend on the page. Only the subjects of the requested page are labelled.
+ * Both lists, whole and in the fixed server order (contracts §7): the page groups them by control
+ * and only draws the chosen one.
  */
-// ponytail: builds the lists in memory over all rows; same scale limit as loading every
-// contribution of an evaluation. Persist the items if an evaluation reaches tens of thousands.
+// ponytail: every item in one response, labelled at once, each shared declaration with every
+// asset it reaches. Fine for hundreds of items and tens of assets; if an evaluation reaches
+// thousands, add ?control= and send the items of one control only.
 async function listResponse(input: {
   req: PayloadRequest
   organizationId: string
@@ -189,42 +208,37 @@ async function listResponse(input: {
   evaluation: RiskEvaluationView
   rows: readonly ListRow[]
   officeScope?: ReadonlySet<string>
-  list: RiskList
-  page: number
-  limit: number
 }): Promise<LatestRiskResponse> {
-  const { evaluation, page, limit } = input
+  const { evaluation } = input
   const lists = buildRiskLists(input.rows, evaluation.context, input.officeScope)
-  const all = input.list === 'deficiencies' ? lists.deficiencies : lists.pending
-  const pageOf = <T,>(items: readonly T[]) => items.slice((page - 1) * limit, page * limit)
-  const items = pageOf<{ subject: SubjectRef }>(all)
+  const subjects = [...lists.deficiencies, ...lists.pending].map(item => item.subject)
   const refs = evaluationRefs(evaluation)
   const labels = await assetLabels(
     input.req,
     input.organizationId,
-    [...refs.assets, ...items.flatMap(item => (item.subject.kind === 'asset' ? [item.subject.asset_key] : []))],
-    [...refs.offices, ...items.flatMap(item => (item.subject.kind === 'office' ? [item.subject.id] : []))]
+    [
+      ...refs.assets,
+      // A shared declaration also names every asset it reaches.
+      ...subjects.flatMap(subject =>
+        subject.kind === 'asset' ? [subject.asset_key] : subject.assets.map(item => item.asset_key)
+      ),
+    ],
+    [
+      ...refs.offices,
+      ...subjects.flatMap(subject => (subject.kind === 'office' ? [subject.id] : [])),
+    ]
   )
   const withSubject = <T extends { subject: SubjectRef }>(item: T) => ({
     ...item,
     subject: subjectDTO(item.subject, labels, input.organizationId),
   })
-  const totalDocs = all.length
-  const common = {
+  return {
     scope: input.scope,
     recalculation: input.recalculation,
     evaluation: evaluationDTO(evaluation, labels),
-    totals: { deficiencies: lists.deficiencies.length, pending: lists.pending.length },
-    pagination: {
-      page,
-      totalPages: Math.ceil(totalDocs / limit),
-      totalDocs,
-      hasNextPage: page * limit < totalDocs,
-    },
+    deficiencies: lists.deficiencies.map(withSubject),
+    pending: lists.pending.map(withSubject),
   }
-  return input.list === 'deficiencies'
-    ? { ...common, list: 'deficiencies', items: pageOf(lists.deficiencies).map(withSubject) }
-    : { ...common, list: 'pending', items: pageOf(lists.pending).map(withSubject) }
 }
 
 /** Read-only: persisted organization/office history, or a live consolidation of assigned offices. */
@@ -242,19 +256,10 @@ export const latestRiskEvaluationEndpoint: Endpoint = {
     const params = new URL(req.url ?? 'http://localhost', 'http://localhost').searchParams
     const query = querySchema.safeParse({
       office_id: params.get('office_id') ?? undefined,
-      page: params.get('page') ?? undefined,
-      limit: params.get('limit') ?? undefined,
       evaluation_id: params.get('evaluation_id') ?? undefined,
-      list: params.get('list') ?? undefined,
     })
     if (!query.success) return json({ error: 'invalid_query' }, 400)
-    const {
-      office_id: officeId,
-      page,
-      limit,
-      evaluation_id: evaluationId,
-      list,
-    } = query.data
+    const { office_id: officeId, evaluation_id: evaluationId } = query.data
     // The client cannot supply the office set: it always comes from the resolved membership.
     const assignedScope = !officeId && !evaluationId && canReadAssignedOfficeRisk(ctx)
     const officeError = assignedScope ? null : officeQueryError(ctx, officeId)
@@ -276,9 +281,6 @@ export const latestRiskEvaluationEndpoint: Endpoint = {
           evaluation,
           rows: contributions,
           officeScope: new Set(ctx.officeIds),
-          list,
-          page,
-          limit,
         })
       )
     }
@@ -300,21 +302,19 @@ export const latestRiskEvaluationEndpoint: Endpoint = {
       where,
     })
     // Server read with overrideAccess: field access does not mask it, evaluationDTO does.
-    const evaluation = latest.docs[0] as unknown as (RiskEvaluationView & { id: string }) | undefined
+    const evaluation = latest.docs[0] as unknown as
+      (RiskEvaluationView & { id: string }) | undefined
     if (evaluationId && !evaluation) return json({ error: 'evaluation_not_found' }, 404)
     const recalculation = evaluationId
       ? undefined
       : await riskRecalculationStatus(req, ctx.organizationId, officeId, evaluation?.evaluated_at)
-    const empty = { page, totalPages: 0, totalDocs: 0, hasNextPage: false }
     if (!evaluation)
       return json({
         scope: officeId ? 'office' : 'organization',
         evaluation: null,
         recalculation,
-        list,
-        items: [],
-        totals: { deficiencies: 0, pending: 0 },
-        pagination: empty,
+        deficiencies: [],
+        pending: [],
       } satisfies LatestRiskResponse)
     const contributions = await req.payload.find({
       collection: 'risk-contributions',
@@ -329,22 +329,45 @@ export const latestRiskEvaluationEndpoint: Endpoint = {
         ],
       },
     })
-    return json(
-      await listResponse({
-        req,
-        organizationId: ctx.organizationId,
-        scope: officeId ? 'office' : 'organization',
-        recalculation,
-        evaluation,
-        rows: contributions.docs as unknown as ListRow[],
-        // An office evaluation only ever names its own office.
-        officeScope: officeId ? new Set([officeId]) : undefined,
-        list,
-        page,
-        limit,
-      })
-    )
+    const rows = contributions.docs as unknown as ListRow[]
+    const response = await listResponse({
+      req,
+      organizationId: ctx.organizationId,
+      scope: officeId ? 'office' : 'organization',
+      recalculation,
+      evaluation,
+      rows,
+      // An office evaluation only ever names its own office.
+      officeScope: officeId ? new Set([officeId]) : undefined,
+    })
+    // AI explanations are organization-wide: never in an office scope (they could describe other
+    // offices) nor on a historical evaluation (the fingerprint describes the latest one).
+    if (officeId || evaluationId) return json(response)
+    return json({
+      ...response,
+      explanations: await controlExplanations(req, ctx.organizationId, rows),
+    })
   },
+}
+
+async function controlExplanations(
+  req: PayloadRequest,
+  organizationId: string,
+  rows: readonly ListRow[]
+): Promise<Record<string, ExplanationView>> {
+  // The AI is optional: a failure here leaves the deterministic text, never a broken page.
+  return organizationMaturity(req.payload, organizationId)
+    .then(maturity =>
+      loadExplanations(
+        req.payload,
+        { organizationId, rows: rows as unknown as ContributionRow[], maturity },
+        new Date()
+      )
+    )
+    .catch((error: unknown) => {
+      req.payload.logger.error({ err: error }, 'AI explanation state unavailable')
+      return {}
+    })
 }
 
 export default latestRiskEvaluationEndpoint

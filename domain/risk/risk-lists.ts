@@ -20,10 +20,13 @@ export type ListRow = {
   reasons: unknown
 }
 
+/** An asset a shared declaration reaches, most critical first. */
+export type ReachedAsset = { asset_key: string; criticality: Criticality }
+
 export type SubjectRef =
   | { kind: 'asset'; asset_key: string; criticality: Criticality }
-  | { kind: 'office'; id: string; affected_assets: number }
-  | { kind: 'organization'; affected_assets: number }
+  | { kind: 'office'; id: string; affected_assets: number; assets: ReachedAsset[] }
+  | { kind: 'organization'; affected_assets: number; assets: ReachedAsset[] }
 
 export type ReasonView = Omit<Reason, 'source'> & {
   question_key?: string
@@ -54,7 +57,13 @@ export type PendingItem = {
 
 // Survey block order (propuesta §6): classification first, then inventory, then visibility.
 const SURVEY_ORDER: Readonly<Record<string, number>> = { 'A.5.12': 0, 'A.5.9': 1, 'A.8.16': 2 }
-const CRITICALITY_RANK: Record<Criticality, number> = { unknown: 0, low: 1, medium: 2, high: 3, critical: 4 }
+const CRITICALITY_RANK: Record<Criticality, number> = {
+  unknown: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  critical: 4,
+}
 
 /** Natural order: A.5.15 < A.8.2 < A.8.9/A.8.20 < A.8.19 < A.8.20, independent of the locale. */
 export function byControlKey(a: string, b: string): number {
@@ -105,11 +114,33 @@ function reasonView(reason: Reason, evidence: PairEvidence | undefined): ReasonV
   return view
 }
 
+/** Distinct assets of a shared group, most critical first, then by key (stable order). */
+function reachedAssets(group: Group): ReachedAsset[] {
+  const byKey = new Map<string, ReachedAsset>()
+  for (const row of group.rows)
+    if (row.asset_key && !byKey.has(row.asset_key))
+      byKey.set(row.asset_key, { asset_key: row.asset_key, criticality: row.criticality })
+  return [...byKey.values()].sort(
+    (a, b) =>
+      CRITICALITY_RANK[b.criticality] - CRITICALITY_RANK[a.criticality] ||
+      byCodePoint(a.asset_key, b.asset_key)
+  )
+}
+
 function subjectOf(group: Group): SubjectRef {
-  const assets = new Set([...group.rows].map(row => row.asset_key).filter(Boolean))
-  if (group.subjectKey === 'organization') return { kind: 'organization', affected_assets: assets.size }
-  if (group.subjectKey.startsWith('office:'))
-    return { kind: 'office', id: group.subjectKey.slice('office:'.length), affected_assets: assets.size }
+  if (group.subjectKey === 'organization') {
+    const assets = reachedAssets(group)
+    return { kind: 'organization', affected_assets: assets.length, assets }
+  }
+  if (group.subjectKey.startsWith('office:')) {
+    const assets = reachedAssets(group)
+    return {
+      kind: 'office',
+      id: group.subjectKey.slice('office:'.length),
+      affected_assets: assets.length,
+      assets,
+    }
+  }
   const [row] = group.rows
   return { kind: 'asset', asset_key: row.asset_key, criticality: row.criticality }
 }
@@ -137,7 +168,13 @@ export function buildRiskLists(
       const key = `${subjectKey}|${row.control_key}`
       let group = groups.get(key)
       if (!group) {
-        group = { key, subjectKey, control_key: row.control_key, rows: new Set(), reasons: new Map() }
+        group = {
+          key,
+          subjectKey,
+          control_key: row.control_key,
+          rows: new Set(),
+          reasons: new Map(),
+        }
         groups.set(key, group)
       }
       group.rows.add(row)
@@ -145,7 +182,8 @@ export function buildRiskLists(
       const known = group.reasons.get(reason.key)
       // The same shared reason on several assets is one reason; keep the highest priority.
       const higher =
-        view.priority && (!known?.priority || PRIORITY_RANK[view.priority] > PRIORITY_RANK[known.priority])
+        view.priority &&
+        (!known?.priority || PRIORITY_RANK[view.priority] > PRIORITY_RANK[known.priority])
       if (!known || higher) group.reasons.set(reason.key, view)
     }
   }
@@ -187,7 +225,10 @@ export function buildRiskLists(
     const criticality = criticalityOf(group)
     const priority = reasons
       .filter(reason => reason.list === 'deficiency' && !reason.subordinate_to)
-      .reduce<Priority | null>((top, reason) => (top ? maxPriority(top, reason.priority!) : reason.priority), null)
+      .reduce<Priority | null>(
+        (top, reason) => (top ? maxPriority(top, reason.priority!) : reason.priority),
+        null
+      )
     if (priority && priority !== 'low') {
       // Shared rows agree; if they ever differ, show the least favourable one.
       const worst = [...group.rows].reduce<ListRow | undefined>(

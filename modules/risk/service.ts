@@ -6,6 +6,7 @@ import type { EvaluationCounts } from '@/domain/risk/evaluation-from-pairs'
 import type { DeficiencyItem, PendingItem, ReasonView } from '@/domain/risk/risk-lists'
 import type { RiskPolicyKey } from '@/domain/risk/catalog-v2/types'
 import type { RecalculationStatus } from '@/domain/risk/recalculation-status'
+import type { ExplanationView } from '@/domain/ai/explanations'
 
 /** Contracts §7. Index, band, D_c and asset indexes are null whenever `visibility` hides them. */
 export type RiskEvaluationDTO = {
@@ -22,12 +23,24 @@ export type RiskEvaluationDTO = {
   controls: ControlIndex[]
   counts: EvaluationCounts
   context: EvaluationContext & { labels: Record<string, string> }
-  top_assets: Array<{ asset_key: string; asset_label: string; index: number; band: IndexBand | null }>
+  top_assets: Array<{
+    asset_key: string
+    asset_label: string
+    index: number
+    band: IndexBand | null
+  }>
 }
 
 export type Subject =
   | { kind: 'asset'; asset_key: string; asset_label: string; criticality: Criticality }
-  | { kind: 'office' | 'organization'; id: string; label: string; affected_assets: number }
+  | {
+      kind: 'office' | 'organization'
+      id: string
+      label: string
+      affected_assets: number
+      /** The assets the declaration reaches, most critical first. */
+      assets: Array<{ asset_key: string; asset_label: string; criticality: Criticality }>
+    }
 
 export type ReasonDTO = ReasonView
 
@@ -36,35 +49,25 @@ export type DeficiencyItemDTO = Omit<DeficiencyItem, 'subject'> & { subject: Sub
 /** Pendientes: no priority; the survey block (A.5.12, A.5.9, A.8.16) comes first. */
 export type PendingItemDTO = Omit<PendingItem, 'subject'> & { subject: Subject }
 
-export type RiskList = 'deficiencies' | 'pending'
-
 export type RiskScope = 'organization' | 'office' | 'assigned_offices'
 
 export type LatestRiskResponse = {
   scope?: RiskScope
+  /** AI explanation state per control. Only the latest organization-wide evaluation carries it. */
+  explanations?: Record<string, ExplanationView>
   recalculation?: RecalculationStatus
   evaluation: RiskEvaluationDTO | null
-  /** Item count of each list over the whole evaluation, for the tab labels. */
-  totals: Record<RiskList, number>
-  pagination: { page: number; totalPages: number; totalDocs: number; hasNextPage: boolean }
-} & (
-  | { list: 'deficiencies'; items: DeficiencyItemDTO[] }
-  | { list: 'pending'; items: PendingItemDTO[] }
-)
+  deficiencies: DeficiencyItemDTO[]
+  pending: PendingItemDTO[]
+}
 
 export const getLatestRisk = (params?: {
   evaluationId?: string
   officeId?: string | null
   asOrganization?: string
-  page?: number
-  limit?: number
-  list?: RiskList
 }) =>
   httpClient.get<LatestRiskResponse>('/api/v1/risk/latest', {
     office_id: params?.officeId ?? undefined,
     evaluation_id: params?.evaluationId,
-    page: params?.page ? String(params.page) : undefined,
-    limit: params?.limit ? String(params.limit) : undefined,
-    list: params?.list,
     asOrganization: params?.asOrganization,
   })
