@@ -49,6 +49,25 @@ export const Subscriptions: CollectionConfig = {
         description: 'Mapa plano feature_key -> boolean, ver domain/subscriptions/features.ts',
       },
     },
+    {
+      // Control de la capa IA por organización (docs/ai-layer.md §9). Solo lo escribe
+      // POST /v1/platform-admin/organizations/:id/ai, auditado.
+      name: 'ai',
+      type: 'group',
+      fields: [
+        { name: 'suspended', type: 'checkbox', defaultValue: false },
+        { name: 'suspended_reason', type: 'textarea' },
+        { name: 'suspended_at', type: 'date' },
+        {
+          // null: el tope del entorno (SIAM_AI_EXPLANATION_DAILY_LIMIT); 0 apaga ese uso.
+          name: 'explanation_daily_limit',
+          type: 'number',
+          min: 0,
+          max: 10_000,
+        },
+        { name: 'asset_daily_limit', type: 'number', min: 0, max: 10_000 },
+      ],
+    },
   ],
 }
 

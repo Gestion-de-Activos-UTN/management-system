@@ -57,40 +57,53 @@ test('risk endpoint: never returns another organization or an office outside the
   assert.equal(spoofed.status, 200)
   assert.notEqual(spoofed.body.evaluation?.id, String(evaluationB.id))
 
-  const own = await call(payload, admin, '?list=pending&limit=50')
+  const own = await call(payload, admin)
   assert.equal(own.status, 200)
   assert.ok(own.body.evaluation)
-  assert.equal(own.body.list, 'pending')
-  assert.ok(own.body.items.length > 0)
-  assert.equal(own.body.totals.pending, own.body.pagination.totalDocs)
-  for (const item of own.body.items) {
+  assert.ok(own.body.pending.length > 0)
+  for (const item of [...own.body.deficiencies, ...own.body.pending]) {
     const subject = item.subject
     // Labels are resolved only inside the caller's organization.
     if (subject.kind === 'asset') {
       assert.equal(subject.asset_key, `asset:${a.server.id}`)
       assert.equal(subject.asset_label, '10.0.0.10')
-    } else if (subject.kind === 'organization') assert.equal(subject.id, orgA)
-    else assert.ok([officeA1, officeA2].includes(subject.id))
+    } else {
+      if (subject.kind === 'organization') assert.equal(subject.id, orgA)
+      else assert.ok([officeA1, officeA2].includes(subject.id))
+      // A shared declaration names only its own organization's assets, labelled.
+      for (const reached of subject.assets) {
+        assert.equal(reached.asset_key, `asset:${a.server.id}`)
+        assert.equal(reached.asset_label, '10.0.0.10')
+      }
+    }
   }
-  assert.ok(own.body.evaluation!.top_assets.every(item => item.asset_key === `asset:${a.server.id}`))
+  assert.ok(
+    [...own.body.deficiencies, ...own.body.pending].some(
+      item => item.subject.kind !== 'asset' && item.subject.assets.length > 0
+    ),
+    'some shared declaration reaches an asset'
+  )
+  assert.ok(
+    own.body.evaluation!.top_assets.every(item => item.asset_key === `asset:${a.server.id}`)
+  )
 
   const office = await call(payload, manager, `?office_id=${officeA1}`)
   assert.equal(office.status, 200)
   assert.ok(office.body.evaluation)
 })
 
-test('risk endpoint: rejects invalid pagination instead of guessing', async () => {
+test('risk endpoint: rejects an invalid evaluation id instead of guessing', async () => {
   const payload = await getPayload({ config })
   const a = await seedRiskOrganization(payload)
   const admin = await member(payload, String(a.organization.id), [String(a.office.id)], 'org_admin')
-  assert.equal((await call(payload, admin, '?page=0')).status, 400)
-  assert.equal((await call(payload, admin, '?page=abc')).status, 400)
-  assert.equal((await call(payload, admin, '?list=contributions')).status, 400)
-  assert.equal((await call(payload, admin, '?limit=7')).status, 400)
+  assert.equal((await call(payload, admin, '?evaluation_id=abc')).status, 400)
 })
 
 // Hand-built evaluation: raw index, band and per-asset numbers exist whatever the visibility.
-const handBuilt = (assetKey: string, visibility: IndexVisibility): { evaluation: EvaluationData; pairs: DeficiencyPair[] } => ({
+const handBuilt = (
+  assetKey: string,
+  visibility: IndexVisibility
+): { evaluation: EvaluationData; pairs: DeficiencyPair[] } => ({
   evaluation: {
     catalog_version: 2,
     engine_version: 3,
@@ -100,13 +113,35 @@ const handBuilt = (assetKey: string, visibility: IndexVisibility): { evaluation:
     coverage: visibility === 'banded' ? 90 : 10,
     visibility,
     control_summary: [
-      { control_key: 'A.8.2', importance: 8, deficiency: 1, coverage: 1, evaluated_pairs: 1, pending_pairs: 0, warning: false },
+      {
+        control_key: 'A.8.2',
+        importance: 8,
+        deficiency: 1,
+        coverage: 1,
+        evaluated_pairs: 1,
+        pending_pairs: 0,
+        warning: false,
+      },
     ],
     warnings: [],
-    asset_summary: [{ asset_key: assetKey, index: 60, coverage: 90, visibility: 'banded', band: 'high' }],
+    asset_summary: [
+      { asset_key: assetKey, index: 60, coverage: 90, visibility: 'banded', band: 'high' },
+    ],
     counts: {
-      pairs: { compliant: 0, partially_effective: 0, non_compliant: 1, not_evaluable: 9, not_applicable: 0 },
-      assets: { in_scope: 1, excluded_from_assessment: 0, unidentified: 0, authorization_pending: 0, unauthorized: 0 },
+      pairs: {
+        compliant: 0,
+        partially_effective: 0,
+        non_compliant: 1,
+        not_evaluable: 9,
+        not_applicable: 0,
+      },
+      assets: {
+        in_scope: 1,
+        excluded_from_assessment: 0,
+        unidentified: 0,
+        authorization_pending: 0,
+        unauthorized: 0,
+      },
       deficiencies: { low: 0, medium: 0, high: 1, critical: 0 },
       network: { pending_services: 0, assets_with_pending_services: 0 },
     },
@@ -131,7 +166,11 @@ const handBuilt = (assetKey: string, visibility: IndexVisibility): { evaluation:
           class: 'deficiency',
           priority: 'high',
           reason_code: 'answer_generic_or_default',
-          source: { kind: 'answer', question_key: 'A.8.2.privileged_access', option_key: 'generic_or_default' },
+          source: {
+            kind: 'answer',
+            question_key: 'A.8.2.privileged_access',
+            option_key: 'generic_or_default',
+          },
           adjustments: [],
         },
       ],
@@ -161,9 +200,8 @@ test('risk endpoint and REST: a hidden evaluation never exposes numbers, a parti
   assert.equal(body.evaluation!.controls[0].deficiency, null)
   assert.equal(body.evaluation!.controls[0].coverage, 1)
   // The lists explain what is missing or wrong: never hidden with the index (contracts §10.5).
-  assert.equal(body.totals.deficiencies, 1)
-  assert.equal(body.list, 'deficiencies')
-  assert.equal(body.items[0].control_key, 'A.8.2')
+  assert.equal(body.deficiencies.length, 1)
+  assert.equal(body.deficiencies[0].control_key, 'A.8.2')
 
   const user = { id: admin, collection: 'users' } as never
   const rest = await payload.find({
@@ -288,21 +326,20 @@ test('risk endpoint: a Manager consolidation never shows the monitoring notice o
   })
   await recalculateRisk(payload, { organizationId })
   const silentNotice = (body: LatestRiskResponse) =>
-    body.list === 'pending' &&
-    body.items.some(item => item.control_key === 'A.8.16' && item.subject.kind === 'office' && item.subject.id === String(silent.id))
+    body.pending.some(
+      item =>
+        item.control_key === 'A.8.16' &&
+        item.subject.kind === 'office' &&
+        item.subject.id === String(silent.id)
+    )
 
   const admin = await member(payload, organizationId, [officeId, String(silent.id)], 'org_admin')
-  const organization = await call(payload, admin, '?list=pending&limit=50')
+  const organization = await call(payload, admin)
   assert.ok(silentNotice(organization.body), 'the organization sees the silent office once')
-  assert.equal(
-    organization.body.list === 'pending'
-      ? organization.body.items.filter(item => item.control_key === 'A.8.16').length
-      : 0,
-    1
-  )
+  assert.equal(organization.body.pending.filter(item => item.control_key === 'A.8.16').length, 1)
 
   const manager = await member(payload, organizationId, [officeId], 'office_manager')
-  const assigned = await call(payload, manager, '?list=pending&limit=50')
+  const assigned = await call(payload, manager)
   assert.equal(assigned.body.scope, 'assigned_offices')
   assert.equal(silentNotice(assigned.body), false)
   assert.ok(!JSON.stringify(assigned.body).includes(String(silent.id)))

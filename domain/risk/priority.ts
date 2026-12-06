@@ -23,6 +23,21 @@ export type Reason = {
   adjustments: string[]
 }
 
+/**
+ * Priority an item shows in Deficiencias (contracts §7): the highest of its non-subordinate
+ * deficiency reasons; `low` never lists (it only lives in the detail of another item).
+ */
+export function listedPriority(
+  reasons: readonly Pick<Reason, 'list' | 'subordinate_to' | 'priority'>[]
+): Priority | null {
+  const top = reasons
+    .filter(reason => reason.list === 'deficiency' && !reason.subordinate_to)
+    .map(reason => reason.priority)
+    .filter((priority): priority is Priority => priority !== null)
+    .reduce<Priority | null>((top, priority) => (top ? maxPriority(top, priority) : priority), null)
+  return top === 'low' ? null : top
+}
+
 type Rule = { priority: Priority; class: 'deficiency' | 'improvement' | 'verification' }
 const low: Rule = { priority: 'low', class: 'improvement' }
 const medium: Rule = { priority: 'medium', class: 'deficiency' }

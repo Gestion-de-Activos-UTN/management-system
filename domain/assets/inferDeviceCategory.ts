@@ -41,6 +41,8 @@ export interface DeviceInference {
   category: DeviceCategory | null
   tier: DeviceInferenceTier
   signals: string[]
+  /** Two categories with real weight (≥ 2 each): the signals contradict each other. */
+  conflicting: boolean
 }
 
 // Vendors ambiguos a propósito (ej. HP hace impresoras y PCs, Huawei hace routers y celulares) —
@@ -214,6 +216,7 @@ export function inferDeviceCategory(asset: DeviceInferenceInput): DeviceInferenc
       category: null,
       tier: 'unknown',
       signals: ['evidencia de identidad directa contradictoria'],
+      conflicting: true,
     }
   }
 
@@ -318,13 +321,14 @@ export function inferDeviceCategory(asset: DeviceInferenceInput): DeviceInferenc
   const secondScore = ranked[1]?.[1] ?? 0
 
   if (!topCategory || topScore === 0) {
-    return { category: null, tier: 'unknown', signals: [] }
+    return { category: null, tier: 'unknown', signals: [], conflicting: false }
   }
 
   return {
     category: topCategory,
     tier: topScore >= 3 && topScore - secondScore >= 2 ? 'likely' : 'possible',
     signals: signals[topCategory] ?? [],
+    conflicting: secondScore >= 2,
   }
 }
 

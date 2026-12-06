@@ -25,7 +25,10 @@
     "audit:verify": "node --import tsx scripts/audit-verify.ts",
     "audit:contention-probe": "node --import tsx scripts/audit-contention-probe.ts",
     "test:audit:integration": "cross-env SIAM_AUDIT_INTEGRATION=1 vitest run --config vitest.audit.config.ts",
-    "test:audit:integration:all": "bash scripts/audit-integration-all.sh"
+    "test:audit:integration:all": "bash scripts/audit-integration-all.sh",
+    "generate:grounding": "node --import tsx scripts/generate-grounding.ts",
+    "ai:eval": "node --env-file-if-exists=.env.local --import tsx scripts/ai-eval-explanations.ts",
+    "ai:asset-accuracy": "cross-env NODE_OPTIONS=--no-deprecation node --import tsx scripts/ai-asset-accuracy.ts"
   },
   "dependencies": {
     "@auth0/nextjs-auth0": "^4.0.0",

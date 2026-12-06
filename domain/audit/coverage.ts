@@ -1030,4 +1030,37 @@ export const AUDIT_ITEMS: readonly ItemEntry[] = [
     actions: ['audit.platform_read', 'audit.export'],
     phase: 'F10',
   },
+  {
+    id: 'N17',
+    title: 'Explicación de un control generada por IA (capa LLM)',
+    status: 'implemented',
+    implementedIn: 'domain/ai/ai-requests.ts',
+    actions: ['ai.explanation_generated'],
+    phase: '—',
+    note: 'Un evento por cada envío a OpenRouter, también los fallidos (los datos ya salieron), en la transacción que crea la fila de ai-requests. Payload: control, huella, modelo y versiones; nunca el prompt ni la respuesta.',
+  },
+  {
+    id: 'N18',
+    title: 'Tipo de activo sugerido por IA (capa LLM)',
+    status: 'implemented',
+    implementedIn: 'domain/ai/ai-requests.ts',
+    actions: ['ai.asset_type_suggested'],
+    phase: '—',
+    note: 'Un evento por cada envío a OpenRouter con la oficina del activo. Payload: activo, huella técnica, modelo, tipo y confianza sugeridos; nunca la evidencia enviada.',
+  },
+  {
+    id: 'N19',
+    title:
+      'Control de IA por organización (sección Inteligencia artificial del panel de plataforma)',
+    status: 'implemented',
+    implementedIn: 'domain/organizations/organization-ai.ts',
+    actions: [
+      'organization.ai_suspend',
+      'organization.ai_resume',
+      'organization.ai_limits_change',
+      'ai.default_limits_change',
+    ],
+    phase: '—',
+    note: 'Suspender exige motivo y lo guarda en el payload. Cambiar topes (de una organización o los por defecto de la plataforma, en la cadena platform) registra antes y después de cada uno. Un pedido sin cambios reales no escribe nada.',
+  },
 ]

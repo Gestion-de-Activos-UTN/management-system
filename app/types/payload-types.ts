@@ -87,6 +87,7 @@ export interface Config {
     'compliance-results': ComplianceResult;
     'risk-evaluations': RiskEvaluation;
     'risk-contributions': RiskContribution;
+    'ai-requests': AiRequest;
     tasks: Task;
     'portal-messages': PortalMessage;
     'portal-message-receipts': PortalMessageReceipt;
@@ -120,6 +121,7 @@ export interface Config {
     'compliance-results': ComplianceResultsSelect<false> | ComplianceResultsSelect<true>;
     'risk-evaluations': RiskEvaluationsSelect<false> | RiskEvaluationsSelect<true>;
     'risk-contributions': RiskContributionsSelect<false> | RiskContributionsSelect<true>;
+    'ai-requests': AiRequestsSelect<false> | AiRequestsSelect<true>;
     tasks: TasksSelect<false> | TasksSelect<true>;
     'portal-messages': PortalMessagesSelect<false> | PortalMessagesSelect<true>;
     'portal-message-receipts': PortalMessageReceiptsSelect<false> | PortalMessageReceiptsSelect<true>;
@@ -137,9 +139,11 @@ export interface Config {
   };
   fallbackLocale: null;
   globals: {
+    'ai-settings': AiSetting;
     'payload-jobs-stats': PayloadJobsStat;
   };
   globalsSelect: {
+    'ai-settings': AiSettingsSelect<false> | AiSettingsSelect<true>;
     'payload-jobs-stats': PayloadJobsStatsSelect<false> | PayloadJobsStatsSelect<true>;
   };
   locale: null;
@@ -154,6 +158,8 @@ export interface Config {
       'aging-sweep': TaskAgingSweep;
       'expire-raw-scan-payloads': TaskExpireRawScanPayloads;
       'reconcile-expired-assessments': TaskReconcileExpiredAssessments;
+      'explain-controls': TaskExplainControls;
+      'suggest-asset-types': TaskSuggestAssetTypes;
       'reconcile-expired-asset-exclusions': TaskReconcileExpiredAssetExclusions;
       inline: {
         input: unknown;
@@ -388,6 +394,13 @@ export interface Subscription {
     | number
     | boolean
     | null;
+  ai?: {
+    suspended?: boolean | null;
+    suspended_reason?: string | null;
+    suspended_at?: string | null;
+    explanation_daily_limit?: number | null;
+    asset_daily_limit?: number | null;
+  };
   updatedAt: string;
   createdAt: string;
 }
@@ -1080,6 +1093,51 @@ export interface RiskContribution {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ai-requests".
+ */
+export interface AiRequest {
+  id: string;
+  organization: string | Organization;
+  office?: (string | null) | Office;
+  kind: 'control_explanation' | 'asset_type';
+  control_key?: string | null;
+  asset?: (string | null) | Asset;
+  fingerprint: string;
+  outcome: 'generated' | 'failed';
+  error_code?:
+    | (
+        | 'rate_limited'
+        | 'no_compliant_provider'
+        | 'timeout'
+        | 'upstream'
+        | 'account'
+        | 'invalid_output'
+        | 'validation_failed'
+      )
+    | null;
+  output?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  suggested_type?:
+    ('workstation' | 'mobile' | 'gateway' | 'network_device' | 'printer' | 'server' | 'iot' | 'other') | null;
+  model: string;
+  prompt_version: string;
+  grounding_version?: string | null;
+  tokens_in?: number | null;
+  tokens_out?: number | null;
+  cost?: number | null;
+  generation_id?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "tasks".
  */
 export interface Task {
@@ -1480,6 +1538,8 @@ export interface PayloadJob {
           | 'aging-sweep'
           | 'expire-raw-scan-payloads'
           | 'reconcile-expired-assessments'
+          | 'explain-controls'
+          | 'suggest-asset-types'
           | 'reconcile-expired-asset-exclusions';
         taskID: string;
         input?:
@@ -1521,6 +1581,8 @@ export interface PayloadJob {
         | 'aging-sweep'
         | 'expire-raw-scan-payloads'
         | 'reconcile-expired-assessments'
+        | 'explain-controls'
+        | 'suggest-asset-types'
         | 'reconcile-expired-asset-exclusions'
       )
     | null;
@@ -1625,6 +1687,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'risk-contributions';
         value: string | RiskContribution;
+      } | null)
+    | ({
+        relationTo: 'ai-requests';
+        value: string | AiRequest;
       } | null)
     | ({
         relationTo: 'tasks';
@@ -2022,6 +2088,15 @@ export interface SubscriptionsSelect<T extends boolean = true> {
   user_limits?: T;
   max_offices?: T;
   features?: T;
+  ai?:
+    | T
+    | {
+        suspended?: T;
+        suspended_reason?: T;
+        suspended_at?: T;
+        explanation_daily_limit?: T;
+        asset_daily_limit?: T;
+      };
   updatedAt?: T;
   createdAt?: T;
 }
@@ -2252,6 +2327,31 @@ export interface RiskContributionsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ai-requests_select".
+ */
+export interface AiRequestsSelect<T extends boolean = true> {
+  organization?: T;
+  office?: T;
+  kind?: T;
+  control_key?: T;
+  asset?: T;
+  fingerprint?: T;
+  outcome?: T;
+  error_code?: T;
+  output?: T;
+  suggested_type?: T;
+  model?: T;
+  prompt_version?: T;
+  grounding_version?: T;
+  tokens_in?: T;
+  tokens_out?: T;
+  cost?: T;
+  generation_id?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "tasks_select".
  */
 export interface TasksSelect<T extends boolean = true> {
@@ -2477,6 +2577,17 @@ export interface PayloadMigrationsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ai-settings".
+ */
+export interface AiSetting {
+  id: string;
+  explanation_daily_limit?: number | null;
+  asset_daily_limit?: number | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-jobs-stats".
  */
 export interface PayloadJobsStat {
@@ -2492,6 +2603,17 @@ export interface PayloadJobsStat {
     | null;
   updatedAt?: string | null;
   createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ai-settings_select".
+ */
+export interface AiSettingsSelect<T extends boolean = true> {
+  explanation_daily_limit?: T;
+  asset_daily_limit?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -2570,6 +2692,30 @@ export interface TaskReconcileExpiredAssessments {
     cycles_created: number;
     cycles_preserved: number;
     cycles_skipped: number;
+  };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskExplain-controls".
+ */
+export interface TaskExplainControls {
+  input?: unknown;
+  output: {
+    organizations: number;
+    generated: number;
+    failed: number;
+  };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskSuggest-asset-types".
+ */
+export interface TaskSuggestAssetTypes {
+  input?: unknown;
+  output: {
+    organizations: number;
+    suggested: number;
+    failed: number;
   };
 }
 /**

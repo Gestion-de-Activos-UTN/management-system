@@ -174,12 +174,12 @@ it('consolidates the exact assigned set with the engine, not an arithmetic mean,
     (first.evaluation.index! + second.evaluation.index!) / 2,
     4
   )
-  const all = await api(endpoint + '?limit=50')
+  const all = await api(endpoint)
   expect(all.status).toBe(200)
   // Both assigned assets are fully answered: the banded consolidation ranks exactly those two.
-  expect(new Set(all.body.evaluation.top_assets.map((r: { asset_key: string }) => r.asset_key))).toEqual(
-    new Set([`manual:${assetA}`, `manual:${assetB}`])
-  )
+  expect(
+    new Set(all.body.evaluation.top_assets.map((r: { asset_key: string }) => r.asset_key))
+  ).toEqual(new Set([`manual:${assetA}`, `manual:${assetB}`]))
   expect(JSON.stringify(all.body)).not.toContain(outsideAsset)
   expect(JSON.stringify(all.body)).not.toContain('Never expose outside')
   expect(
@@ -222,19 +222,16 @@ it('keeps OrgAdmin on persisted global scope and Viewer restricted to concrete o
   const session = await api('/api/v1/session')
   expect(session.body.permissions.assignedOfficeRisk).toBe(true)
 })
-it('rejects unauthenticated calls and validates pagination before computing', async () => {
+it('rejects unauthenticated calls and validates the query before computing', async () => {
   expect((await api(endpoint, '')).status).toBe(401)
   expect((await api(summary, '')).status).toBe(401)
-  expect((await api(endpoint + '?page=0')).status).toBe(400)
-  expect((await api(endpoint + '?list=other')).status).toBe(400)
+  expect((await api(endpoint + '?evaluation_id=abc')).status).toBe(400)
   // The order is fixed on the server (contracts §7): a client sort is ignored, never applied.
-  for (const list of ['deficiencies', 'pending']) {
-    const plain = await api(endpoint + `?list=${list}&limit=50`)
-    const sorted = await api(endpoint + `?list=${list}&limit=50&sort=asset&direction=desc`)
-    expect(plain.status).toBe(200)
-    expect(sorted.body.items).toEqual(plain.body.items)
-    expect(plain.body.totals).toEqual(sorted.body.totals)
-  }
+  const plain = await api(endpoint)
+  const sorted = await api(endpoint + '?sort=asset&direction=desc')
+  expect(plain.status).toBe(200)
+  expect(sorted.body.deficiencies).toEqual(plain.body.deficiencies)
+  expect(sorted.body.pending).toEqual(plain.body.pending)
 })
 it('rechecks the current membership and excludes inactive offices rather than broadening the scope', async () => {
   const row = (
@@ -325,7 +322,9 @@ it('keeps a hidden index and band private in the live consolidation too', async 
   expect(response.body.evaluation.band).toBeNull()
   // Coverage stays visible per control; D_c follows the index.
   expect(
-    response.body.evaluation.controls.every((control: { deficiency: unknown }) => control.deficiency === null)
+    response.body.evaluation.controls.every(
+      (control: { deficiency: unknown }) => control.deficiency === null
+    )
   ).toBe(true)
   expect(response.body.evaluation.top_assets).toEqual([])
   const short = await api(summary, hiddenCookie)
@@ -333,17 +332,17 @@ it('keeps a hidden index and band private in the live consolidation too', async 
   expect(short.body.band).toBeNull()
 })
 
-it('reuses the consolidation across pages until the organization evidence signal changes', async () => {
+it('reuses the consolidation across requests until the organization evidence signal changes', async () => {
   await recalculateRisk(payload, { organizationId: org })
   // Assets in scope of the cached consolidation: a new fully compliant asset adds no list items.
   const inScope = async (path: string) => (await api(path)).body.evaluation.counts.assets.in_scope
-  const before = await inScope(endpoint + '?limit=10')
+  const before = await inScope(endpoint)
   // Jobs are disabled here, so new evidence does not move the signal by itself.
   const extra = await asset(a, 'Cache probe', 'low', 1)
   try {
-    expect(await inScope(endpoint + '?limit=10&page=2&list=pending')).toBe(before)
+    expect(await inScope(endpoint)).toBe(before)
     await recalculateRisk(payload, { organizationId: org })
-    expect(await inScope(endpoint + '?limit=10')).toBeGreaterThan(before)
+    expect(await inScope(endpoint)).toBeGreaterThan(before)
   } finally {
     await payload.update({
       collection: 'non-network-assets',

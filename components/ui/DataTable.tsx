@@ -18,6 +18,8 @@ import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react'
  * (SYSTEM_PROMPT.md #3). Domain modules pass columns/data, never configure
  * the table engine themselves. Sorting is client-side by default; pass
  * `manualSorting` + `onSortingChange` for server-side sort.
+ * `onRowClick` is a mouse shortcut only: the row keeps its role (it may hold links or tooltips), so a
+ * column must also offer a real button for keyboard users.
  */
 export function DataTable<T>({
   columns,
@@ -30,6 +32,7 @@ export function DataTable<T>({
   minWidth = 640,
   maxHeight = 'calc(100vh - 320px)',
   stickyHeader = false,
+  onRowClick,
 }: {
   columns: ColumnDef<T, unknown>[]
   data: T[]
@@ -44,6 +47,7 @@ export function DataTable<T>({
   maxHeight?: number | string
   /** Keeps the table headings visible while its scroll container moves. */
   stickyHeader?: boolean
+  onRowClick?: (row: T) => void
 }) {
   // Loader only for the first load. With rows already on screen (next page, new page size) the
   // table stays put and dims: swapping it for a Loader collapsed its height and jumped the page.
@@ -154,7 +158,11 @@ export function DataTable<T>({
         </Table.Thead>
         <Table.Tbody>
           {table.getRowModel().rows.map(row => (
-            <Table.Tr key={row.id}>
+            <Table.Tr
+              key={row.id}
+              onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+              style={onRowClick ? { cursor: 'pointer' } : undefined}
+            >
               {row.getVisibleCells().map(cell => {
                 const isCentered =
                   (cell.column.columnDef.meta as { align?: 'center' } | undefined)?.align ===

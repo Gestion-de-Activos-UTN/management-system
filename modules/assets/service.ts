@@ -2,6 +2,7 @@ import { listResource } from '@/lib/list-resource'
 import { httpClient } from '@/lib/http-client'
 import type { Asset } from '@/app/types/payload-types'
 import type { AssetBusinessFields, AssetIdentification } from './schema'
+import type { AssetSuggestionView } from '@/domain/ai/asset-suggestions'
 
 export function listAssets(params?: { asOrganization?: string; officeId?: string | null }) {
   return listResource<Asset>('/api/assets', {
@@ -47,4 +48,9 @@ export function identifyAsset(id: string, identification: AssetIdentification) {
 // domain/inventories/createInventorySnapshot.ts).
 export function unidentifyAsset(id: string) {
   return httpClient.patch<Asset>(`/api/v1/assets/${id}/unidentify`, {})
+}
+
+/** Heuristic and AI type suggestion of a network asset, with its visible origin. */
+export function getAssetTypeSuggestion(id: string) {
+  return httpClient.get<AssetSuggestionView>(`/api/v1/assets/${id}/type-suggestion`)
 }

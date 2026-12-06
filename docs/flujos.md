@@ -635,22 +635,22 @@ El plan se elige en el alta de la organización y no se puede cambiar después d
 
 1. El OrgAdmin abre **Índice de deficiencias** con «Todas las oficinas» y luego selecciona una oficina.
 2. El OfficeManager elige «Todas las oficinas» y revisa Índice de deficiencias, Panel general y Revisiones.
-3. El actor revisa el índice, la información disponible, el estado del resultado (oculto, preliminar o con banda), los avisos y la tabla «Información por control».
-4. Alterna las pestañas **Deficiencias** y **Pendientes**, despliega un ítem de cada una y usa la paginación.
+3. El actor revisa el índice, la información disponible, el estado del resultado (oculto, preliminar o con banda), los avisos, «Completa el relevamiento» y «Controles».
+4. En «Controles», elige otro control (con el mouse y con el teclado), cambia el filtro entre «Con deficiencias», «Falta información» y «Todos», y usa «Ver N más».
 5. Completa una revisión y vuelve al índice.
-6. Pulsa los enlaces de un ítem desplegado, de «Equipos con más deficiencias» y de los avisos.
+6. Pulsa los enlaces de un renglón del detalle, de «Equipos con más deficiencias» y de los avisos.
 
 **Resultado esperado:**
 
 - OrgAdmin con «Todas las oficinas» ve la evaluación global persistida de la organización, con la aclaración de que es un cálculo conjunto sobre activos y controles, no un promedio de porcentajes de oficinas. Al elegir una oficina cambia el alcance.
 - OfficeManager con «Todas las oficinas» ve un consolidado de sus oficinas activas asignadas, sin que se le exija elegir una oficina, con la misma explicación en Índice de deficiencias, Panel general y Revisiones. El consolidado es de solo lectura y no crea una evaluación histórica. Viewer consulta el riesgo por oficina concreta.
-- «Información disponible» indica cuánta evidencia hay. Con menos de 40 % el índice no se muestra; con menos de 80 % es preliminar y sin banda; nunca se muestra 0 como si todo estuviera controlado. La tabla por control muestra la información y la deficiencia de cada control, también con el índice oculto.
+- «Información disponible» indica cuánta evidencia hay. Con menos de 40 % el índice no se muestra; con menos de 80 % es preliminar y sin banda; nunca se muestra 0 como si todo estuviera controlado. La lista de controles muestra la información y la deficiencia de cada control, también con el índice oculto.
 - Mientras el riesgo se recalcula aparece un único aviso «Actualizando el índice» que distingue sin evaluación, cálculo en espera/en curso y cálculo fallido, y no menciona un índice anterior si no existe. OfficeManager comparte el estado de recálculo de la organización con el OrgAdmin; al terminar, su consolidado se recalcula.
-- Las dos listas tienen un orden fijo del servidor, sin ordenamiento manual. Deficiencias: prioridad, importancia del control y criticidad; solo prioridad media o mayor, y los motivos bajos se ven al desplegar un ítem. Pendientes: primero «Estado del relevamiento» (criticidad, inventario y monitoreo), después por importancia. Una declaración compartida aparece una sola vez («alcanza N equipos»). Un equipo con un servicio prohibido y otros por revisar aparece en las dos listas.
-- Para el OfficeManager, paginar o cambiar de lista responde sin demoras porque el consolidado se reutiliza mientras la evidencia no cambie.
+- «Completa el relevamiento» lista lo que falta de criticidad, inventario y monitoreo, sin nada que desplegar. «Controles» ordena los controles por su prioridad máxima e importancia; al elegir uno, el detalle muestra la explicación de IA (si hay), «En qué se basa» con cada equipo una sola vez y todos sus motivos (pregunta y «Respondiste: X»), y «Falta información». Solo prioridad media o mayor abre una deficiencia; los motivos bajos se ven en su renglón. Una declaración compartida aparece una sola vez («alcanza N equipos») y el alcance nunca dice «0 equipos».
+- Para el OfficeManager, cambiar de control o de filtro no vuelve a pedir datos; el consolidado se reutiliza mientras la evidencia no cambie.
 - Si el riesgo no puede obtenerse, se informa el error sin mostrar contadores en 0.
 - El índice incluye controles evaluables no conformes o con cumplimiento parcial según su importancia y la criticidad de los equipos; «No lo sé» o información no evaluable no equivale a cumplimiento ni suma deficiencias: va a Pendientes y baja la información disponible.
-- En un ítem desplegado, «Ir a revisiones» abre Revisión de seguridad; «Abrir en el inventario» y «Ver equipo» abren el detalle del equipo de red, la fila filtrada del activo manual o el inventario de la oficina. Un aviso de agente de oficina no tiene enlace. «Equipos con más deficiencias» enlaza a cada equipo e «Identificar dispositivos» (aviso de red compartida) al inventario. Todos los enlaces conservan la organización visitada.
+- En un renglón del detalle, «Cambiar respuesta» abre Revisión de seguridad; «Abrir en el inventario» y «Ver equipo» abren el detalle del equipo de red, la fila filtrada del activo manual o el inventario de la oficina. Un aviso de agente de oficina no tiene enlace. «Equipos con más deficiencias» enlaza a cada equipo e «Identificar dispositivos» (aviso de red compartida) al inventario. Todos los enlaces conservan la organización visitada.
 
 ### Reglas del sistema
 

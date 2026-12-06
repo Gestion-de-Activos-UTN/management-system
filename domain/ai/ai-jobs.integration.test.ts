@@ -1,0 +1,287 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { getPayload, type Payload, type PayloadRequest } from 'payload'
+import { sql, type PostgresAdapter } from '@payloadcms/db-postgres'
+import config from '../../payload.config'
+import { recalculateRisk } from '@/domain/risk/recalculateRisk'
+import { manualResult, member, seedRiskOrganization } from '@/domain/risk/risk-integration-seed'
+import { latestRiskEvaluationEndpoint } from '@/endpoints/risk'
+import type { LatestRiskResponse } from '@/modules/risk/service'
+import { onIntegrationTeardown } from '@/testing/integration-teardown'
+import { requestsToday } from './ai-requests'
+import type { AiConfig } from './config'
+import { explainControlsJob } from './explanations'
+import { suggestAssetTypesJob } from './asset-suggestions'
+import { AiError } from './openrouter'
+
+// Capa LLM against Postgres, with the model replaced by stubs: rows, AuditLog events, daily caps
+// per use, fingerprint reuse, the 24 h block of content failures and the organization-only scope.
+
+const usage = { tokens_in: 100, tokens_out: 50, cost: 0.0004, generation_id: 'gen-test' }
+const explanation = {
+  resumen: 'Hay cuentas con privilegios sin revisar.',
+  por_que: 'La revisión declara que no se controlan los accesos privilegiados.',
+  consecuencias: ['Podría usarse una cuenta privilegiada de forma indebida.'],
+  acciones: ['Revisar quién tiene privilegios de administración.'],
+}
+const config_ = (assetLimit = 1): AiConfig => ({
+  apiKey: 'test-key',
+  explanation: { enabled: true, model: 'test/explain', dailyLimit: 30 },
+  asset: { enabled: true, model: 'test/asset', dailyLimit: assetLimit },
+})
+// Past the 30-minute quiet period of the evaluation just written.
+const later = () => new Date(Date.now() + 60 * 60 * 1000)
+
+async function seed(payload: Payload) {
+  const seeded = await seedRiskOrganization(payload)
+  const organizationId = String(seeded.organization.id)
+  const ids = {
+    organizationId,
+    officeId: String(seeded.office.id),
+    assetId: String(seeded.server.id),
+  }
+  const future = new Date(Date.now() + 86_400_000).toISOString()
+  // A scored answer alone produces no Deficiencias reason: it needs the sub-answer behind it.
+  const result = manualResult(ids, 'A.8.2', 0, future)
+  await payload.create({
+    collection: 'compliance-results',
+    overrideAccess: true,
+    data: {
+      ...result,
+      evidence_snapshot: {
+        evaluation_effect: {
+          ...result.evidence_snapshot.evaluation_effect,
+          sub_efficacies: [
+            {
+              question_key: 'A.8.2.privileged_access',
+              option_key: 'generic_or_default',
+              base: 0,
+              adjusted: 0,
+              answered_at: null,
+            },
+          ],
+        },
+      },
+    },
+  })
+  await recalculateRisk(payload, { organizationId })
+  onIntegrationTeardown(async () => {
+    const db = (payload.db as unknown as PostgresAdapter).drizzle
+    await db.execute(
+      sql`DELETE FROM audit_network_contexts WHERE chain_id = ${`org:${organizationId}`}`
+    )
+    await db.execute(sql`DELETE FROM audit_logs WHERE chain_id = ${`org:${organizationId}`}`)
+    await payload.delete({
+      collection: 'ai-requests',
+      overrideAccess: true,
+      where: { organization: { equals: organizationId } },
+    })
+  })
+  return { ...seeded, organizationId }
+}
+
+const auditActions = async (payload: Payload, organizationId: string) =>
+  (
+    await payload.find({
+      collection: 'audit-logs',
+      where: { chain_id: { equals: `org:${organizationId}` } },
+      pagination: false,
+      overrideAccess: true,
+      depth: 0,
+    })
+  ).docs.map(row => (row as unknown as { action_code: string }).action_code)
+
+const requests = (payload: Payload, organizationId: string, kind: string) =>
+  payload.find({
+    collection: 'ai-requests',
+    overrideAccess: true,
+    depth: 0,
+    pagination: false,
+    where: { organization: { equals: organizationId }, kind: { equals: kind } },
+  })
+
+test('explain-controls: genera, audita, no repite la misma huella y respeta el período de calma', async () => {
+  const payload = await getPayload({ config })
+  const { organizationId } = await seed(payload)
+  let calls = 0
+  const explain = async () => {
+    calls += 1
+    return { output: explanation, usage }
+  }
+  const deps = { config: config_(), explain, organizationIds: [organizationId] }
+
+  // Inside the quiet period: nothing is sent.
+  assert.equal((await explainControlsJob(payload, { ...deps, now: new Date() })).generated, 0)
+
+  const first = await explainControlsJob(payload, { ...deps, now: later() })
+  assert.ok(first.generated > 0, 'at least one control with deficiencies')
+  const rows = (await requests(payload, organizationId, 'control_explanation')).docs
+  assert.equal(rows.length, first.generated)
+  assert.ok(rows.every(row => row.outcome === 'generated' && row.cost === usage.cost))
+  const actions = await auditActions(payload, organizationId)
+  assert.equal(
+    actions.filter(action => action === 'ai.explanation_generated').length,
+    first.generated
+  )
+
+  // Same fingerprint: a recalculation without material change sends nothing new.
+  await recalculateRisk(payload, { organizationId })
+  const before = calls
+  assert.equal((await explainControlsJob(payload, { ...deps, now: later() })).generated, 0)
+  assert.equal(calls, before)
+})
+
+test('explain-controls: un fallo de contenido bloquea 24 h y deja el estado unavailable; uno transitorio no', async () => {
+  const payload = await getPayload({ config })
+  const { organizationId } = await seed(payload)
+  const failing = (kind: 'validation_failed' | 'rate_limited') => async () => {
+    throw new AiError(kind, 'stub', usage)
+  }
+  const deps = { config: config_(), organizationIds: [organizationId], now: later() }
+
+  const transient = await explainControlsJob(payload, { ...deps, explain: failing('rate_limited') })
+  assert.ok(transient.failed > 0)
+  // Transient: retried on the next run.
+  const content = await explainControlsJob(payload, {
+    ...deps,
+    explain: failing('validation_failed'),
+  })
+  assert.equal(content.failed, transient.failed)
+  // Content failure: blocked within 24 h.
+  const blocked = await explainControlsJob(payload, {
+    ...deps,
+    explain: failing('validation_failed'),
+  })
+  assert.equal(blocked.failed, 0)
+  const failedEvents = (await auditActions(payload, organizationId)).filter(
+    action => action === 'ai.explanation_generated'
+  )
+  assert.equal(failedEvents.length, transient.failed * 2)
+})
+
+/** Two unconfirmed assets the heuristic is unsure about: candidates for a suggestion. */
+async function seedUnknownAssets(payload: Payload, seeded: Awaited<ReturnType<typeof seed>>) {
+  for (const hostname of ['unknown-a', 'unknown-b'])
+    await payload.create({
+      collection: 'assets',
+      overrideAccess: true,
+      context: { systemJob: true },
+      data: {
+        asset_id: `ai-${hostname}-${Math.random().toString(36).slice(2)}`,
+        agent: (seeded.server.agent as string) ?? undefined,
+        office: seeded.office.id,
+        organization: seeded.organizationId,
+        ip: `10.0.0.${hostname === 'unknown-a' ? 21 : 22}`,
+        hostname,
+        status: 'active',
+        identified: false,
+        services: [{ port: 80, state: 'open', product: 'nginx' }],
+      },
+    })
+}
+
+test('explain-controls: una falla de la key corta toda la corrida y no gasta el tope', async () => {
+  const payload = await getPayload({ config })
+  const first = await seed(payload)
+  const second = await seed(payload)
+  const organizationIds = [first.organizationId, second.organizationId]
+  let calls = 0
+  const summary = await explainControlsJob(payload, {
+    config: config_(),
+    organizationIds,
+    now: later(),
+    explain: async () => {
+      calls += 1
+      throw new AiError('account', 'stub', usage)
+    },
+  })
+  // One request reaches OpenRouter; the other organization is never tried.
+  assert.equal(calls, 1)
+  assert.equal(summary.failed, 1)
+  for (const organizationId of organizationIds)
+    assert.equal(await requestsToday(payload, organizationId, 'control_explanation', new Date()), 0)
+  // The failed request is still recorded and audited: the data already left SIAM.
+  const rows = [
+    ...(await requests(payload, first.organizationId, 'control_explanation')).docs,
+    ...(await requests(payload, second.organizationId, 'control_explanation')).docs,
+  ]
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].error_code, 'account')
+})
+
+test('suggest-asset-types: sin proveedor ZDR corta la corrida y no gasta el tope', async () => {
+  const payload = await getPayload({ config })
+  const seeded = await seed(payload)
+  await seedUnknownAssets(payload, seeded)
+  let calls = 0
+  const summary = await suggestAssetTypesJob(payload, {
+    config: config_(2),
+    organizationIds: [seeded.organizationId],
+    suggest: async () => {
+      calls += 1
+      throw new AiError('no_compliant_provider', 'stub', usage)
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(summary.failed, 1)
+  assert.equal(await requestsToday(payload, seeded.organizationId, 'asset_type', new Date()), 0)
+})
+
+test('suggest-asset-types: tope propio por uso y sin tocar confirmed_type', async () => {
+  const payload = await getPayload({ config })
+  const seeded = await seed(payload)
+  const { organizationId } = seeded
+  await seedUnknownAssets(payload, seeded)
+  const suggest = async () => ({
+    output: { type: 'server' as const, confidence: 'low' as const, signals: ['port:tcp:80'] },
+    usage,
+  })
+  // Asset cap 1: only one asset is sent, and explanations keep their own cap.
+  const summary = await suggestAssetTypesJob(payload, {
+    config: config_(1),
+    suggest,
+    organizationIds: [organizationId],
+  })
+  assert.equal(summary.suggested, 1)
+  const explained = await explainControlsJob(payload, {
+    config: config_(1),
+    explain: async () => ({ output: explanation, usage }),
+    organizationIds: [organizationId],
+    now: later(),
+  })
+  assert.ok(explained.generated > 0)
+  const rows = (await requests(payload, organizationId, 'asset_type')).docs
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].suggested_type, 'server')
+  const asset = await payload.findByID({
+    collection: 'assets',
+    id: rows[0].asset as string,
+    overrideAccess: true,
+    depth: 0,
+  })
+  assert.ok(!asset.confirmed_type)
+  assert.ok((await auditActions(payload, organizationId)).includes('ai.asset_type_suggested'))
+})
+
+test('risk/latest: explanations solo en alcance organización', async () => {
+  const payload = await getPayload({ config })
+  const { organizationId, office } = await seed(payload)
+  await recalculateRisk(payload, { organizationId, officeId: String(office.id) })
+  const admin = await member(payload, organizationId, [String(office.id)], 'org_admin')
+  const call = async (query = '') => {
+    const response = await latestRiskEvaluationEndpoint.handler({
+      payload,
+      user: { id: admin, collection: 'users' },
+      context: {},
+      url: `http://localhost/api/v1/risk/latest${query}`,
+    } as unknown as PayloadRequest)
+    return (await response.json()) as LatestRiskResponse
+  }
+  const organization = await call()
+  assert.ok(organization.explanations)
+  const explanations = Object.values(organization.explanations)
+  assert.ok(explanations.length > 0)
+  assert.ok(explanations.every(explanation => explanation.status))
+  assert.ok(organization.deficiencies.length > 0)
+  assert.equal((await call(`?office_id=${office.id}`)).explanations, undefined)
+})

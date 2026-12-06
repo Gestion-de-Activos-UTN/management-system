@@ -24,6 +24,7 @@ Esta carpeta es la documentación oficial del sistema.
 | [task-api.md](task-api.md) | Tareas: estados y flujos, asignación y elegibilidad, comandos, lock por tarea, efectos del sistema. |
 | [risk-api.md](risk-api.md) | Índice de deficiencias: motor (B pura), importancias, listas Deficiencias y Pendientes, evaluaciones persistidas, consolidado del OfficeManager, recálculo en segundo plano, enmascarado por visibilidad (información disponible). |
 | [assessments-api.md](assessments-api.md) | Revisiones de seguridad: ciclo de vida, política, evidencia heredada, cierre masivo. |
+| [ai-layer.md](ai-layer.md) | Capa LLM (OpenRouter): explicaciones por control y sugerencia de tipo de activo, huellas, estados, topes, privacidad, auditoría y evaluación. |
 | [assets-api.md](assets-api.md) | Activos de red y manuales: identificación, edición de negocio, responsables, incidentes, baja lógica. |
 | [scanner-api.md](scanner-api.md) | Escáner y evidencia técnica: aprovisionamiento, heartbeat, ingesta de reportes, idempotencia, instantáneas, retención. |
 | [members-api.md](members-api.md) | Personas de la organización: alta, edición, desactivación y reactivación, delegación del Manager, cuotas por rol. |

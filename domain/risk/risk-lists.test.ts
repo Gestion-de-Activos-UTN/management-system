@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Asset } from '@/app/types/payload-types'
 import type { AnswerEvidence } from './answer-evidence'
-import { buildDeficiencyPairs, type RiskInputAsset, type RiskOfficeMonitoring } from './deficiency-pairs'
+import {
+  buildDeficiencyPairs,
+  type RiskInputAsset,
+  type RiskOfficeMonitoring,
+} from './deficiency-pairs'
 import { networkObservation, type NetworkHistoryRow } from './network-evidence'
 import { contributionFromPair } from './persistRiskEvaluation'
 import { buildRiskLists, byControlKey, type ListRow } from './risk-lists'
@@ -61,7 +65,11 @@ const observed = (services: unknown[]) =>
 const lists = (
   assets: RiskInputAsset[],
   answers: AnswerEvidence[] = [],
-  options: { monitoring?: RiskOfficeMonitoring[]; history?: NetworkHistoryRow[]; scope?: Set<string> } = {}
+  options: {
+    monitoring?: RiskOfficeMonitoring[]
+    history?: NetworkHistoryRow[]
+    scope?: Set<string>
+  } = {}
 ) => {
   const built = buildDeficiencyPairs({
     organizationId: 'org',
@@ -78,12 +86,25 @@ const lists = (
 describe('buildRiskLists', () => {
   it('shows a shared declaration once, with every asset it reaches and the most critical for order only', () => {
     const { deficiencies } = lists(
-      [asset({ key: 'manual:a' }), asset({ key: 'manual:b', criticality: 'critical' }), asset({ key: 'manual:c' })],
+      [
+        asset({ key: 'manual:a' }),
+        asset({ key: 'manual:b', criticality: 'critical' }),
+        asset({ key: 'manual:c' }),
+      ],
       [answer({})]
     )
     const shared = deficiencies.filter(item => item.control_key === 'A.5.15')
     assert.equal(shared.length, 1)
-    assert.deepEqual(shared[0].subject, { kind: 'organization', affected_assets: 3 })
+    // Every asset once, most critical first, then by key.
+    assert.deepEqual(shared[0].subject, {
+      kind: 'organization',
+      affected_assets: 3,
+      assets: [
+        { asset_key: 'manual:b', criticality: 'critical' },
+        { asset_key: 'manual:a', criticality: 'low' },
+        { asset_key: 'manual:c', criticality: 'low' },
+      ],
+    })
     // access_revocation=no is high on its own; a critical asset never raises a shared declaration.
     assert.equal(shared[0].priority, 'high')
   })
@@ -116,7 +137,9 @@ describe('buildRiskLists', () => {
         ]),
       }),
     ])
-    const failing = deficiencies.find(item => item.control_key === 'A.8.21' && item.priority === 'high')!
+    const failing = deficiencies.find(
+      item => item.control_key === 'A.8.21' && item.priority === 'high'
+    )!
     // The deficiency item carries its own pending reasons: the UI never crosses paginated lists.
     assert.deepEqual(
       failing.reasons.filter(reason => reason.list === 'pending').map(reason => reason.service_key),
@@ -124,7 +147,10 @@ describe('buildRiskLists', () => {
     )
     const network = pending.filter(item => item.control_key === 'A.8.21')
     assert.equal(network.length, 1, 'one item per asset, every pending service inside')
-    assert.deepEqual(network[0].reasons.map(reason => reason.service_key), ['udp:161', 'udp:162'])
+    assert.deepEqual(
+      network[0].reasons.map(reason => reason.service_key),
+      ['udp:161', 'udp:162']
+    )
   })
 
   it('carries the D26 antecedent with its historical check, also for a service no longer observed', () => {
@@ -149,7 +175,14 @@ describe('buildRiskLists', () => {
       },
     ]
     const { pending } = lists(
-      [asset({ key: 'asset:g1', source: 'network', risk_type: 'gateway', observation: observed([]) })],
+      [
+        asset({
+          key: 'asset:g1',
+          source: 'network',
+          risk_type: 'gateway',
+          observation: observed([]),
+        }),
+      ],
       [],
       { history }
     )
@@ -162,7 +195,13 @@ describe('buildRiskLists', () => {
   it('puts the survey block first (A.5.12, A.5.9, A.8.16) and one monitoring notice per office in scope', () => {
     const { pending } = lists(
       [
-        asset({ key: 'asset:u', source: 'network', identified: false, authorization_status: 'pending', risk_type: null }),
+        asset({
+          key: 'asset:u',
+          source: 'network',
+          identified: false,
+          authorization_status: 'pending',
+          risk_type: null,
+        }),
         asset({ key: 'manual:x', criticality: 'unknown' }),
         asset({ key: 'manual:y', office_id: 'o2' }),
         asset({ key: 'manual:z', office_id: 'o2' }),
@@ -186,18 +225,25 @@ describe('buildRiskLists', () => {
     // One notice for o2 although it has two assets; o3 is outside the scope.
     assert.deepEqual(
       survey.filter(item => item.control_key === 'A.8.16').map(item => item.subject),
-      [{ kind: 'office', id: 'o2', affected_assets: 0 }]
+      [{ kind: 'office', id: 'o2', affected_assets: 0, assets: [] }]
     )
     // The unconfirmed asset is a single survey item, not one pending per control.
-    assert.equal(pending.filter(item => item.subject.kind === 'asset' && item.subject.asset_key === 'asset:u').length, 1)
+    assert.equal(
+      pending.filter(item => item.subject.kind === 'asset' && item.subject.asset_key === 'asset:u')
+        .length,
+      1
+    )
     assert.ok(survey.every(item => item.importance === null))
   })
 
   it('orders by rank, then natural control key, never by text', () => {
-    assert.deepEqual(
-      ['A.8.20', 'A.8.19', 'A.8.9/A.8.20', 'A.8.2', 'A.5.15'].sort(byControlKey),
-      ['A.5.15', 'A.8.2', 'A.8.9/A.8.20', 'A.8.19', 'A.8.20']
-    )
+    assert.deepEqual(['A.8.20', 'A.8.19', 'A.8.9/A.8.20', 'A.8.2', 'A.5.15'].sort(byControlKey), [
+      'A.5.15',
+      'A.8.2',
+      'A.8.9/A.8.20',
+      'A.8.19',
+      'A.8.20',
+    ])
     const { deficiencies } = lists(
       [
         asset({ key: 'manual:s', risk_type: 'server', criticality: 'critical' }),
@@ -205,8 +251,20 @@ describe('buildRiskLists', () => {
       ],
       [
         answer({}),
-        answer({ control_key: 'A.8.2', origin: 'asset', asset_key: 'manual:s', office_id: 'o1', sub: [sub('A.8.2.privileged_access', 'generic_or_default')] }),
-        answer({ control_key: 'A.8.13', origin: 'asset', asset_key: 'manual:w', office_id: 'o1', sub: [sub('A.8.13.backup', 'personal_cloud')] }),
+        answer({
+          control_key: 'A.8.2',
+          origin: 'asset',
+          asset_key: 'manual:s',
+          office_id: 'o1',
+          sub: [sub('A.8.2.privileged_access', 'generic_or_default')],
+        }),
+        answer({
+          control_key: 'A.8.13',
+          origin: 'asset',
+          asset_key: 'manual:w',
+          office_id: 'o1',
+          sub: [sub('A.8.13.backup', 'personal_cloud')],
+        }),
       ]
     )
     assert.deepEqual(
@@ -220,15 +278,33 @@ describe('buildRiskLists', () => {
   })
 
   it('counts assets over every row of a group and ignores empty asset keys', () => {
-    const { rows, context } = lists([asset({ key: 'manual:a' }), asset({ key: 'manual:b' })], [answer({})])
-    const withEmpty = [...rows, { ...rows.find(row => row.control_key === 'A.5.15')!, asset_key: '' }]
-    const item = buildRiskLists(withEmpty, context).deficiencies.find(entry => entry.control_key === 'A.5.15')!
-    assert.deepEqual(item.subject, { kind: 'organization', affected_assets: 2 })
+    const { rows, context } = lists(
+      [asset({ key: 'manual:a' }), asset({ key: 'manual:b' })],
+      [answer({})]
+    )
+    const withEmpty = [
+      ...rows,
+      { ...rows.find(row => row.control_key === 'A.5.15')!, asset_key: '' },
+    ]
+    const item = buildRiskLists(withEmpty, context).deficiencies.find(
+      entry => entry.control_key === 'A.5.15'
+    )!
+    assert.deepEqual(item.subject, {
+      kind: 'organization',
+      affected_assets: 2,
+      assets: [
+        { asset_key: 'manual:a', criticality: 'low' },
+        { asset_key: 'manual:b', criticality: 'low' },
+      ],
+    })
   })
 
   it('is deterministic: pages concatenate to the whole list and the same rows give the same lists', () => {
     const assets = Array.from({ length: 7 }, (_, index) =>
-      asset({ key: `manual:${index}`, criticality: (['low', 'medium', 'high', 'critical'] as const)[index % 4] })
+      asset({
+        key: `manual:${index}`,
+        criticality: (['low', 'medium', 'high', 'critical'] as const)[index % 4],
+      })
     )
     const first = lists(assets)
     const again = buildRiskLists([...first.rows].reverse(), first.context)

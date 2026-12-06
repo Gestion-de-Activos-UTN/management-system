@@ -116,6 +116,21 @@ export function reasonLabel(reason: ReasonDTO): { title: string; detail?: string
   return { title: REASONS[reason.reason_code] ?? reason.reason_code, detail: previous }
 }
 
+/**
+ * How the page shows a reason: for an answer, the question first and the chosen option under it.
+ * reasonLabel keeps its own order: the AI prompt reads it (domain/ai/explain-control.ts).
+ */
+export function reasonDisplay(reason: ReasonDTO): { title: string; detail?: string } {
+  if (!reason.question_key) return reasonLabel(reason)
+  const option = QUESTIONS.get(reason.question_key)?.options.find(
+    item => item.key === reason.option_key
+  )
+  return {
+    title: questionPrompt(reason.question_key),
+    detail: `Respondiste: ${option?.label ?? reason.option_key}`,
+  }
+}
+
 const ANSWER_CODES = new Set(['answer_missing', 'answer_unknown', 'not_evaluable'])
 const INVENTORY_CODES = new Set([
   'asset_unconfirmed',
@@ -127,14 +142,17 @@ const INVENTORY_CODES = new Set([
 
 /** Where an item is fixed, from routes that already exist; null when the portal has no page for it. */
 export function itemAction(
-  item: DeficiencyItemDTO | PendingItemDTO,
+  item: Pick<DeficiencyItemDTO | PendingItemDTO, 'reasons' | 'control_key' | 'subject'>,
   asOrganization?: string | null
 ): { label: string; href: string } | null {
   const answer = item.reasons.some(
     reason => reason.question_key || ANSWER_CODES.has(reason.reason_code)
   )
   if (answer)
-    return { label: 'Ir a revisiones', href: portalHref('/portal/security-review', asOrganization) }
+    return {
+      label: 'Cambiar respuesta',
+      href: portalHref('/portal/security-review', asOrganization),
+    }
   const inventory = item.reasons.some(
     reason =>
       reason.service_key || INVENTORY_CODES.has(reason.reason_code) || item.control_key === 'A.8.21'

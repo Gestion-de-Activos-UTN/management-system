@@ -5,7 +5,12 @@ import { RISK_BAND_COLOR } from '../risk-labels'
 // The four faces (and their CSS classes) keep their names; each index band picks one.
 type Face = 'low' | 'medium' | 'high' | 'critical'
 type Mood = Face | 'standby' | 'thinking'
-const FACE: Record<IndexBand, Face> = { low: 'low', moderate: 'medium', high: 'high', very_high: 'critical' }
+const FACE: Record<IndexBand, Face> = {
+  low: 'low',
+  moderate: 'medium',
+  high: 'high',
+  very_high: 'critical',
+}
 
 export const RISK_ROBOT_MESSAGE: Record<Mood, string> = {
   low: '¡Pocas deficiencias! Sigamos así.',

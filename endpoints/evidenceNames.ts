@@ -1,6 +1,6 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 import { sql } from '@payloadcms/db-postgres'
-import { getTenantContext, type TenantContext } from '../access/tenant/resolveTenantContext'
+import { getTenantContext } from '../access/tenant/resolveTenantContext'
 import { canDo } from '../access/rbac/permissions'
 import { assertOfficeInScope } from '../collections/NonNetworkAssets/invariants'
 import { assertOrganizationMatches } from '../access/tenant/assertOrganizationMatches'
@@ -9,7 +9,8 @@ import { EvidenceNameSchema } from '../modules/scan-reports/schema'
 import { organizationWriteError } from '@/domain/organizations/admin-actions'
 import { withTransaction } from '@/domain/with-transaction'
 import { transactionDb } from '@/domain/transaction-locks'
-import { addAuditEvent, type AuditActor } from '@/domain/audit/builder'
+import { addAuditEvent } from '@/domain/audit/builder'
+import { auditActor } from '@/domain/audit/actor'
 import { requestNetwork } from '@/domain/audit/network-context'
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -31,13 +32,6 @@ const AUDIT = {
     table: 'inventory_snapshots',
   },
 } as const
-
-function auditActor(ctx: TenantContext): AuditActor {
-  if (ctx.isPlatformAdmin) return { type: 'platform_admin', id: ctx.userId, role: 'platform_admin' }
-  // canDo ya rechazó un rol nulo; si faltara, no se inventa uno para el evento.
-  if (!ctx.role) throw new Error('AuditLog: la persona no tiene rol en el contexto.')
-  return { type: 'user', id: ctx.userId, role: ctx.role }
-}
 
 const nameState = (value: string | null) =>
   value === null ? { state: 'null' as const } : { state: 'value' as const, value }

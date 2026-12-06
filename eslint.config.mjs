@@ -11,7 +11,7 @@ export default defineConfig([
   ...nextTs,
   prettier,
   {
-    ignores: ['.next/**', 'node_modules/**', 'migrations/**'],
+    ignores: ['.next/**', 'node_modules/**', 'migrations/**', 'domain/ai/grounding.generated.ts'],
   },
   {
     // eslint-plugin-react 7.37 no soporta ESLint 10 al detectar la versión sola

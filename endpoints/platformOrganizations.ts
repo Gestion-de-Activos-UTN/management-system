@@ -1,5 +1,6 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 import { getTenantContext } from '@/access/tenant/resolveTenantContext'
+import { requirePlatformAdmin } from './platform-admin-access'
 import { isAgentOnline } from '@/domain/agents/agent-state'
 import {
   AdminDomainError,
@@ -27,10 +28,8 @@ const json = (body: unknown, status = 200) => Response.json(body, { status })
 // RF-25a: sólo un PlatformAdmin desactiva o reactiva una organización, y desde el panel de la
 // plataforma (sin ?asOrganization=): el id viene de la ruta, nunca del contexto visitado.
 async function platformAdmin(req: PayloadRequest): Promise<Response | null> {
-  const ctx = await getTenantContext(req)
-  if (!ctx || !ctx.isActive) return json({ error: 'unauthenticated' }, 401)
-  if (!ctx.isPlatformAdmin || ctx.organizationId) return json({ error: 'forbidden' }, 403)
-  return null
+  const ctx = await requirePlatformAdmin(req)
+  return ctx instanceof Response ? ctx : null
 }
 
 const organizationOperationalSummaryEndpoint: Endpoint = {
@@ -94,7 +93,19 @@ const organizationOperationalSummaryEndpoint: Endpoint = {
       agentPage += 1
     }
 
-    return json({ counts: { offices: officeCounts, agents: agentCounts } })
+    const suspended = await req.payload.find({
+      collection: 'subscriptions',
+      where: { 'ai.suspended': { equals: true } },
+      depth: 0,
+      pagination: false,
+      select: { organization: true },
+      overrideAccess: true,
+      req,
+    })
+    return json({
+      counts: { offices: officeCounts, agents: agentCounts },
+      ai_suspended: suspended.docs.map(doc => relationId(doc.organization)),
+    })
   },
 }
 

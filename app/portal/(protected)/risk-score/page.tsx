@@ -1,6 +1,5 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -9,32 +8,26 @@ import {
   Card,
   Flex,
   Group,
-  Pagination,
   Progress,
   RingProgress,
-  Select,
   SimpleGrid,
   Skeleton,
   Stack,
-  Tabs,
   Text,
 } from '@mantine/core'
-import { ClipboardList, ShieldAlert } from 'lucide-react'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { OfficeRiskSelectionNotice } from '@/modules/offices/components/OfficeRiskSelectionNotice'
 import { useConcreteOfficeId } from '@/modules/offices/hooks/use-concrete-office-id'
 import { formatDateTime } from '@/lib/format-date'
 import { RISK_VISIBILITY_LABEL } from '@/lib/enum-labels'
 import { useLatestRisk } from '@/modules/risk/hooks/use-latest-risk'
-import { RiskItemList } from '@/modules/risk/components/RiskItemList'
-import { ControlCoverage } from '@/modules/risk/components/ControlCoverage'
-import type { RiskList } from '@/modules/risk/service'
+import { RiskControls } from '@/modules/risk/components/RiskControls'
+import { SurveyPending } from '@/modules/risk/components/RiskItems'
 import { RiskScopeExplanation } from '@/modules/risk/components/RiskScopeExplanation'
 import { RiskAlerts } from '@/modules/risk/components/RiskAlerts'
 import { TopRiskAssets } from '@/modules/risk/components/TopRiskAssets'
 import { RiskBandBadge } from '@/modules/risk/components/RiskBandBadge'
 import { RISK_BAND_COLOR, RISK_SCORE_MEANING, RISK_SCORE_SCALE } from '@/modules/risk/risk-labels'
-import { RISK_DEFAULT_PAGE_SIZE, RISK_PAGE_SIZES } from '@/domain/risk/constants'
 import { indexVisible } from '@/domain/risk/deficiency-index'
 import { portalHref } from '@/lib/portal-href'
 import { CreateRelatedTaskButton } from '@/modules/tasks/components/CreateRelatedTaskButton'
@@ -48,26 +41,10 @@ export default function RiskScorePage() {
   const evaluationId = searchParams.get('evaluation') ?? undefined
   const tenant = useTenantContext(asOrganization)
   const { officeId, ready, requiresOfficeSelection } = useConcreteOfficeId(asOrganization)
-  const [page, setPage] = useState(1)
-  // Al cambiar de página la lista vuelve a su encabezado, no se queda en el pie de la anterior.
-  const tableRef = useRef<HTMLDivElement>(null)
-  const changePage = (next: number) => {
-    setPage(next)
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    tableRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
-  }
-  const [pageSize, setPageSize] = useState<number>(RISK_DEFAULT_PAGE_SIZE)
-  // El servidor arma y ordena las dos listas con un orden fijo (contrato §7) y después pagina.
-  const [list, setList] = useState<RiskList>('deficiencies')
-  // Otra oficina, organización, tamaño o lista tiene sus propias páginas: vuelve a la primera.
-  useEffect(() => setPage(1), [officeId, asOrganization, evaluationId, pageSize, list])
   const query = useLatestRisk({
     officeId,
     asOrganization,
     evaluationId,
-    page,
-    limit: pageSize,
-    list,
     enabled: ready,
   })
   const data = query.data?.evaluation
@@ -75,7 +52,6 @@ export default function RiskScorePage() {
     !evaluationId && !query.isPending && !query.isError
       ? getRiskCalculationMessage(query.data?.recalculation, Boolean(data))
       : null
-  const pagination = query.data?.pagination
   const inventoryHref = portalHref('/portal/inventory', asOrganization)
 
   if (requiresOfficeSelection)
@@ -214,74 +190,18 @@ export default function RiskScorePage() {
             </SimpleGrid>
           </Card>
           <RiskAlerts evaluation={data} inventoryHref={inventoryHref} />
-          <ControlCoverage controls={data.controls} />
+          <SurveyPending
+            items={query.data?.pending.filter(item => item.group === 'survey') ?? []}
+            asOrganization={asOrganization}
+          />
+          <RiskControls
+            controls={data.controls}
+            deficiencies={query.data?.deficiencies ?? []}
+            pending={query.data?.pending ?? []}
+            explanations={query.data?.explanations}
+            asOrganization={asOrganization}
+          />
           <TopRiskAssets assets={data.top_assets} />
-          <Card
-            ref={tableRef}
-            withBorder
-            radius="lg"
-            p="lg"
-            // Deja a la vista el encabezado fijo de la app al desplazarse hasta acá.
-            style={{ scrollMarginTop: 'calc(var(--app-shell-header-height, 0px) + 16px)' }}
-          >
-            <Text fw={750} mb="md">
-              Qué necesita atención
-            </Text>
-            <Tabs value={list} onChange={value => value && setList(value as RiskList)} mb="md">
-              <Tabs.List>
-                <Tabs.Tab
-                  value="deficiencies"
-                  leftSection={<ShieldAlert size={16} strokeWidth={1.5} />}
-                >
-                  Deficiencias ({query.data?.totals.deficiencies ?? 0})
-                </Tabs.Tab>
-                <Tabs.Tab
-                  value="pending"
-                  leftSection={<ClipboardList size={16} strokeWidth={1.5} />}
-                >
-                  Pendientes ({query.data?.totals.pending ?? 0})
-                </Tabs.Tab>
-              </Tabs.List>
-            </Tabs>
-            <Text size="sm" c="dimmed" mb="md">
-              {list === 'deficiencies'
-                ? 'Lo que no cumple, de mayor a menor prioridad. Abre cada fila para ver los motivos, incluidas las mejoras de prioridad baja.'
-                : 'Información que falta o que hay que revisar. No tiene prioridad: completa primero el estado del relevamiento.'}
-            </Text>
-            {/* Sólo la carga de otra página/tamaño (datos de relleno), no el refresco de fondo de
-                cada 30 s: si no, la lista se atenuaba sola periódicamente. La key reinicia los
-                ítems abiertos al cambiar de página, lista o alcance. */}
-            <RiskItemList
-              key={`${list}|${page}|${pageSize}|${officeId ?? ''}|${asOrganization ?? ''}|${evaluationId ?? ''}`}
-              list={list}
-              items={query.data?.list === list ? query.data.items : []}
-              isLoading={query.isPending || query.isPlaceholderData}
-              asOrganization={asOrganization}
-            />
-            {pagination && pagination.totalDocs > RISK_PAGE_SIZES[0] && (
-              <Group justify="space-between" mt="md">
-                <Group gap="sm">
-                  <Text size="sm" c="dimmed">
-                    {pagination.totalDocs} {list === 'deficiencies' ? 'deficiencias' : 'pendientes'}
-                  </Text>
-                  <Select
-                    aria-label="Filas por página"
-                    data={RISK_PAGE_SIZES.map(size => ({
-                      value: String(size),
-                      label: `${size} por página`,
-                    }))}
-                    value={String(pageSize)}
-                    onChange={value => value && setPageSize(Number(value))}
-                    w={140}
-                    size="xs"
-                  />
-                </Group>
-                {pagination.totalPages > 1 && (
-                  <Pagination total={pagination.totalPages} value={page} onChange={changePage} />
-                )}
-              </Group>
-            )}
-          </Card>
           <Text size="sm" c="dimmed">
             Último cálculo: {formatDateTime(data.evaluated_at)}
           </Text>
