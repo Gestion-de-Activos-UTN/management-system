@@ -134,6 +134,8 @@ export interface AssetJobDeps {
   now?: Date
   chat?: ChatJsonDeps
   suggest?: typeof suggestAssetType
+  /** «Generar ahora»: fingerprints whose only rows are failures are sent again. */
+  force?: boolean
 }
 
 /** Job `suggest-asset-types`: one suggestion per unconfirmed doubtful asset and fingerprint. */
@@ -220,7 +222,7 @@ export async function suggestAssetTypesJob(payload: Payload, deps: AssetJobDeps 
     // Same evidence on two assets gives the same fingerprint: the pair is what was answered.
     const done = new Set(
       previous
-        .filter(row => row.outcome === 'generated' || isBlockingFailure(row, now))
+        .filter(row => row.outcome === 'generated' || (!deps.force && isBlockingFailure(row, now)))
         .map(row => `${row.asset}|${row.fingerprint}`)
     )
     const todo = candidates.filter(

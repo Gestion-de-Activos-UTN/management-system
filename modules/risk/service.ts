@@ -1,5 +1,7 @@
 import type { Criticality } from '@/domain/risk/constants'
 import { httpClient } from '@/lib/http-client'
+import type { AiVote } from '@/domain/ai/ai-feedback'
+import type { AiFeedbackInput } from './schema'
 import type { ControlIndex, IndexBand, IndexVisibility } from '@/domain/risk/deficiency-index'
 import type { EvaluationContext } from '@/domain/risk/deficiency-pairs'
 import type { EvaluationCounts } from '@/domain/risk/evaluation-from-pairs'
@@ -53,8 +55,13 @@ export type RiskScope = 'organization' | 'office' | 'assigned_offices'
 
 export type LatestRiskResponse = {
   scope?: RiskScope
-  /** AI explanation state per control. Only the latest organization-wide evaluation carries it. */
+  /**
+   * AI explanation per control, from the latest organization-wide evaluation, cut to the motives of
+   * this scope. Never on a historical evaluation.
+   */
   explanations?: Record<string, ExplanationView>
+  /** The organization has no maturity profile: actions are general (the UI says so). */
+  maturity_unknown?: boolean
   recalculation?: RecalculationStatus
   evaluation: RiskEvaluationDTO | null
   deficiencies: DeficiencyItemDTO[]
@@ -71,3 +78,6 @@ export const getLatestRisk = (params?: {
     evaluation_id: params?.evaluationId,
     asOrganization: params?.asOrganization,
   })
+
+export const voteExplanation = (requestId: string, input: AiFeedbackInput) =>
+  httpClient.post<AiVote>(`/api/v1/risk/explanations/${requestId}/feedback`, input)

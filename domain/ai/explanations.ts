@@ -5,41 +5,101 @@ import { createLocalReq } from 'payload'
 import { organizationFeatures } from '@/domain/subscriptions/features'
 import { aiConfig, organizationAiConfig, type AiConfig } from './config'
 import { isBlockingFailure, recordAiRequest, requestsToday, stopsRun } from './ai-requests'
-import { EXPLANATION_PROMPT_VERSION, explainControl } from './explain-control'
+import { EXPLANATION_PROMPT_VERSION, explainControl, motiveHeading } from './explain-control'
 import {
   controlContext,
   controlFingerprint,
+  deficiencyReasons,
   listedDeficiencyControls,
+  reasonFact,
+  reasonIdentity,
   type ContributionRow,
   type ControlContext,
+  type ReasonFact,
 } from './fingerprints'
 import { GROUNDING_VERSION } from './grounding.generated'
 import { AiError, type ChatJsonDeps } from './openrouter'
-import type { Explanation } from './validate-explanation'
+import type { AiVote } from './ai-feedback'
+import type { StoredExplanation, StoredMotive } from './validate-explanation'
 
 // Explanations per control and organization (documentation/planes/capa-llm §1). The state is never
 // stored: it is derived on read by comparing the current material fingerprint with the rows of
 // ai-requests, so it cannot drift from the evaluation it describes.
 
 /**
- * Wait after the last recalculation: someone is probably still loading information.
- * ponytail: deferred (documentation/01-estado-actual.md, «Posibles mejoras»): a «Generar
- * explicaciones ahora» action per organization in the platform «IA» section that skips this wait,
- * keeps the daily cap and is audited.
+ * Wait after the last material change of a control: someone is probably still loading information.
+ * «Generar ahora» in the platform «IA» section skips it (JobDeps.force).
  */
 export const QUIET_PERIOD_MS = 30 * 60 * 1000
+/** A control whose fingerprint keeps changing is explained anyway after this: no starvation. */
+export const MAX_QUIET_WAIT_MS = 2 * 60 * 60 * 1000
+
+export interface QuietEntry {
+  fingerprint: string
+  /** When this fingerprint appeared, as far as SIAM can tell. */
+  since: number
+  /** When the control started waiting, across fingerprint changes. */
+  waitingSince: number
+}
+
+/**
+ * Pure: the wait of one control. A new or changed fingerprint starts at the evaluation that carries
+ * it (never earlier than its real change); an unchanged one keeps its start, so recalculations
+ * without material change (scans, agents going on or offline) do not restart the wait.
+ */
+export function quietWait(
+  entry: QuietEntry | undefined,
+  fingerprint: string,
+  evaluatedAt: number,
+  now: number
+): { entry: QuietEntry; ready: boolean } {
+  const next =
+    entry?.fingerprint === fingerprint
+      ? entry
+      : { fingerprint, since: evaluatedAt, waitingSince: entry?.waitingSince ?? evaluatedAt }
+  return {
+    entry: next,
+    ready: now - next.since >= QUIET_PERIOD_MS || now - next.waitingSince >= MAX_QUIET_WAIT_MS,
+  }
+}
+
+// ponytail: per process (on globalThis, so Next's HMR keeps it in dev). A restart starts again from
+// the latest evaluated_at, the previous rule. Store `since` in the database if the job ever runs on
+// more than one instance.
+const quietState = ((
+  globalThis as { __siamAiQuietWait?: Map<string, Map<string, QuietEntry>> }
+).__siamAiQuietWait ??= new Map())
 
 export type ExplanationStatus = 'current' | 'stale' | 'pending' | 'unavailable'
 
+/** State of one control's explanation for the organization, as stored. */
+export interface ExplanationState {
+  status: ExplanationStatus
+  text?: StoredExplanation
+  generated_at?: string
+  /** The ai-requests row: what a vote (👍/👎) refers to. */
+  request_id?: string
+}
+
+/** What a scope (organization, office, assigned offices) is shown, motive titles included. */
 export interface ExplanationView {
   status: ExplanationStatus
-  text?: Explanation
+  text?: {
+    /** Omitted when the scope sees only part of the motives: it could describe the rest. */
+    resumen?: string
+    motivos: Array<StoredMotive & { titulo: string; detalle?: string }>
+  }
   generated_at?: string
+  request_id?: string
+  /** The scope sees only part of the organization's motives. */
+  partial?: boolean
+  /** The reader's own 👍/👎, set by the endpoint. */
+  my_vote?: AiVote
 }
 
 type Row = Pick<
   AiRequest,
-  'control_key' | 'fingerprint' | 'outcome' | 'error_code' | 'output' | 'createdAt'
+  'id' | 'control_key' | 'fingerprint' | 'outcome' | 'error_code' | 'output' | 'createdAt'
 >
 
 /** Pure: the order of the rules is the contract (docs/ai-layer.md). */
@@ -51,7 +111,7 @@ export function deriveExplanationStatus(input: {
   /** Latest generated row of the control, any fingerprint. */
   latestGenerated: Row | null
   now: Date
-}): ExplanationView {
+}): ExplanationState {
   if (!input.enabled) return { status: 'unavailable' }
   const current = input.matching.find(row => row.outcome === 'generated')
   if (current) return view('current', current)
@@ -62,11 +122,57 @@ export function deriveExplanationStatus(input: {
   return { status: 'pending' }
 }
 
-const view = (status: ExplanationStatus, row: Row): ExplanationView => ({
+const view = (status: ExplanationStatus, row: Row): ExplanationState => ({
   status,
-  text: row.output as Explanation,
+  text: row.output as unknown as StoredExplanation,
   generated_at: row.createdAt,
+  request_id: String(row.id),
 })
+
+/**
+ * Pure: what one scope is shown of the organization's explanations. Each control keeps only the
+ * motives the scope's own deficiencies have (never text about another office), titled with SIAM's
+ * label; with part of them hidden the summary goes too. A control outside the scope, or left
+ * without motives, shows no AI text.
+ */
+export function explanationViews(
+  states: Record<string, ExplanationState>,
+  scopeRows: readonly Pick<ContributionRow, 'control_key' | 'reasons'>[],
+  options: { partialScope: boolean }
+): Record<string, ExplanationView> {
+  const result: Record<string, ExplanationView> = {}
+  for (const [controlKey, state] of Object.entries(states)) {
+    const facts = new Map<string, ReasonFact>()
+    for (const row of scopeRows) {
+      if (row.control_key !== controlKey) continue
+      for (const reason of deficiencyReasons(row)) {
+        const fact = reasonFact(reason)
+        facts.set(reasonIdentity(fact), facts.get(reasonIdentity(fact)) ?? fact)
+      }
+    }
+    if (!facts.size) continue
+    if (!state.text) {
+      result[controlKey] = { status: state.status }
+      continue
+    }
+    const motivos = state.text.motivos
+      .filter(motive => facts.has(motive.motivo))
+      .map(motive => ({ ...motive, ...motiveHeading(facts.get(motive.motivo)!) }))
+    if (!motivos.length) {
+      result[controlKey] = { status: 'unavailable' }
+      continue
+    }
+    const partial = options.partialScope && motivos.length < state.text.motivos.length
+    result[controlKey] = {
+      status: state.status,
+      generated_at: state.generated_at,
+      request_id: state.request_id,
+      ...(partial ? { partial } : {}),
+      text: partial ? { motivos } : { resumen: state.text.resumen, motivos },
+    }
+  }
+  return result
+}
 
 export interface OrganizationExplanationInput {
   organizationId: string
@@ -96,7 +202,7 @@ export async function loadExplanations(
   input: OrganizationExplanationInput,
   now: Date,
   globalConfig: AiConfig = aiConfig()
-): Promise<Record<string, ExplanationView>> {
+): Promise<Record<string, ExplanationState>> {
   const config = await organizationAiConfig(payload, input.organizationId, globalConfig)
   const use = config.explanation
   if (!use.enabled) {
@@ -119,7 +225,7 @@ export async function loadExplanations(
       where: { ...base, fingerprint: { in: controls.map(control => control.fingerprint) } },
     })
   ).docs
-  const result: Record<string, ExplanationView> = {}
+  const result: Record<string, ExplanationState> = {}
   await Promise.all(
     controls.map(async ({ controlKey, fingerprint }) => {
       const own = matching.filter(row => row.fingerprint === fingerprint)
@@ -136,6 +242,8 @@ export async function loadExplanations(
                 ...base,
                 control_key: { equals: controlKey },
                 outcome: { equals: 'generated' },
+                // Another prompt version has another shape: never shown as «stale».
+                prompt_version: { equals: EXPLANATION_PROMPT_VERSION },
               },
             })
           ).docs[0] ?? null)
@@ -197,6 +305,8 @@ export interface JobDeps {
   now?: Date
   chat?: ChatJsonDeps
   explain?: typeof explainControl
+  /** «Generar ahora»: no quiet period, and content failures within 24 h are retried. */
+  force?: boolean
 }
 
 /**
@@ -224,21 +334,35 @@ export async function explainControlsJob(payload: Payload, deps: JobDeps = {}) {
   })
   for (const organization of organizations.docs) {
     const organizationId = String(organization.id)
+    // Dropped here and rebuilt below: only controls still waiting keep an entry.
+    const waits = quietState.get(organizationId)
+    quietState.delete(organizationId)
     if (!(await organizationFeatures(req, organizationId)).risk_score) continue
     // Suspension and own caps of the organization (platform «IA» section); same rule as the UI.
     const orgConfig = await organizationAiConfig(payload, organizationId, config)
     const orgUse = orgConfig.explanation
     if (!orgUse.enabled) continue
     const latest = await latestOrganizationContributions(payload, organizationId)
-    // ponytail: evaluated_at stands for «last change»; a recalculation without changes restarts
-    // the wait too. Store when the fingerprint changed if this delays explanations too much.
-    if (!latest || now.getTime() - latest.evaluatedAt.getTime() < QUIET_PERIOD_MS) continue
+    if (!latest) continue
     const maturity = await organizationMaturity(payload, organizationId)
     const input = { organizationId, rows: latest.rows, maturity }
     const states = await loadExplanations(payload, input, now, orgConfig)
-    const todo = explainableControls(input, orgUse.model).filter(control =>
-      ['pending', 'stale'].includes(states[control.controlKey]?.status)
-    )
+    const nextWaits = new Map<string, QuietEntry>()
+    const todo = explainableControls(input, orgUse.model).filter(control => {
+      const status = states[control.controlKey]?.status
+      // With the use enabled, `unavailable` only means a blocked content failure.
+      if (deps.force) return status !== 'current'
+      if (!['pending', 'stale'].includes(status)) return false
+      const wait = quietWait(
+        waits?.get(control.controlKey),
+        control.fingerprint,
+        latest.evaluatedAt.getTime(),
+        now.getTime()
+      )
+      nextWaits.set(control.controlKey, wait.entry)
+      return wait.ready
+    })
+    if (nextWaits.size) quietState.set(organizationId, nextWaits)
     if (!todo.length) continue
     let remaining =
       orgUse.dailyLimit - (await requestsToday(payload, organizationId, 'control_explanation', now))

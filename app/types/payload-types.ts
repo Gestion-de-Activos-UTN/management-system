@@ -88,6 +88,7 @@ export interface Config {
     'risk-evaluations': RiskEvaluation;
     'risk-contributions': RiskContribution;
     'ai-requests': AiRequest;
+    'ai-feedback': AiFeedback;
     tasks: Task;
     'portal-messages': PortalMessage;
     'portal-message-receipts': PortalMessageReceipt;
@@ -122,6 +123,7 @@ export interface Config {
     'risk-evaluations': RiskEvaluationsSelect<false> | RiskEvaluationsSelect<true>;
     'risk-contributions': RiskContributionsSelect<false> | RiskContributionsSelect<true>;
     'ai-requests': AiRequestsSelect<false> | AiRequestsSelect<true>;
+    'ai-feedback': AiFeedbackSelect<false> | AiFeedbackSelect<true>;
     tasks: TasksSelect<false> | TasksSelect<true>;
     'portal-messages': PortalMessagesSelect<false> | PortalMessagesSelect<true>;
     'portal-message-receipts': PortalMessageReceiptsSelect<false> | PortalMessageReceiptsSelect<true>;
@@ -1138,6 +1140,20 @@ export interface AiRequest {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ai-feedback".
+ */
+export interface AiFeedback {
+  id: string;
+  organization: string | Organization;
+  user: string | User;
+  ai_request: string | AiRequest;
+  vote: 'up' | 'down';
+  reason?: ('incorrect' | 'unclear' | 'not_applicable') | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "tasks".
  */
 export interface Task {
@@ -1691,6 +1707,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'ai-requests';
         value: string | AiRequest;
+      } | null)
+    | ({
+        relationTo: 'ai-feedback';
+        value: string | AiFeedback;
       } | null)
     | ({
         relationTo: 'tasks';
@@ -2352,6 +2372,19 @@ export interface AiRequestsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ai-feedback_select".
+ */
+export interface AiFeedbackSelect<T extends boolean = true> {
+  organization?: T;
+  user?: T;
+  ai_request?: T;
+  vote?: T;
+  reason?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "tasks_select".
  */
 export interface TasksSelect<T extends boolean = true> {
@@ -2699,7 +2732,10 @@ export interface TaskReconcileExpiredAssessments {
  * via the `definition` "TaskExplain-controls".
  */
 export interface TaskExplainControls {
-  input?: unknown;
+  input: {
+    organization_id?: string | null;
+    force?: boolean | null;
+  };
   output: {
     organizations: number;
     generated: number;
@@ -2711,7 +2747,10 @@ export interface TaskExplainControls {
  * via the `definition` "TaskSuggest-asset-types".
  */
 export interface TaskSuggestAssetTypes {
-  input?: unknown;
+  input: {
+    organization_id?: string | null;
+    force?: boolean | null;
+  };
   output: {
     organizations: number;
     suggested: number;

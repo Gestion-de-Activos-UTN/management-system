@@ -134,3 +134,9 @@ export async function recordAiRequest(payload: Payload, input: RecordInput): Pro
     return row
   })
 }
+
+/** Job input of a forced run («Generar ahora»): one organization, skipping waits and blocks. */
+export const aiRunDeps = (input: { organization_id?: string | null; force?: boolean | null }) =>
+  input.organization_id
+    ? { organizationIds: [input.organization_id], force: input.force === true }
+    : {}

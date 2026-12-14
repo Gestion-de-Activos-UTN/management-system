@@ -28,6 +28,7 @@ import { AssessmentAnswers } from './collections/AssessmentAnswers'
 import { ComplianceResults } from './collections/ComplianceResults'
 import { RiskEvaluations } from './collections/RiskEvaluations'
 import { RiskContributions } from './collections/RiskContributions'
+import { AiFeedback } from './collections/AiFeedback'
 import { AiRequests } from './collections/AiRequests'
 import { explainControlsJob } from './domain/ai/explanations'
 import { Tasks } from './collections/Tasks'
@@ -36,9 +37,11 @@ import { PortalMessageReceipts } from './collections/PortalMessageReceipts'
 import { AuditLogs } from './collections/AuditLogs'
 import { AuditNetworkContexts } from './collections/AuditNetworkContexts'
 import { latestRiskEvaluationEndpoint } from './endpoints/risk'
+import { aiFeedbackEndpoint } from './endpoints/aiFeedback'
 import { taskEndpoints } from './endpoints/tasks'
 import { portalMessageEndpoints } from './endpoints/portalMessages'
 import { recalculateRisk } from './domain/risk/recalculateRisk'
+import { aiRunDeps } from './domain/ai/ai-requests'
 import { enqueueOrganizationRiskRecalculation } from './domain/risk/enqueueRiskRecalculation'
 import { reportsEndpoint } from './endpoints/reports'
 import { heartbeatEndpoint } from './endpoints/heartbeat'
@@ -148,6 +151,7 @@ export default buildConfig({
     RiskEvaluations,
     RiskContributions,
     AiRequests,
+    AiFeedback,
     Tasks,
     PortalMessages,
     PortalMessageReceipts,
@@ -203,6 +207,7 @@ export default buildConfig({
     assessmentReopenEndpoint,
     assessmentPolicyEndpoint,
     latestRiskEvaluationEndpoint,
+    aiFeedbackEndpoint,
     ...taskEndpoints,
     ...portalMessageEndpoints,
     ...officeEndpoints,
@@ -340,7 +345,11 @@ export default buildConfig({
         // so the daily cap is counted without races.
         slug: 'explain-controls',
         label: 'Generate AI control explanations',
-        inputSchema: [],
+        // Empty for the scheduled run; «Generar ahora» (platform «IA» section) sends one organization.
+        inputSchema: [
+          { name: 'organization_id', type: 'text' },
+          { name: 'force', type: 'checkbox' },
+        ],
         outputSchema: [
           { name: 'organizations', type: 'number', required: true },
           { name: 'generated', type: 'number', required: true },
@@ -348,14 +357,20 @@ export default buildConfig({
         ],
         concurrency: { key: () => 'ai:explain-controls', exclusive: true },
         schedule: [{ cron: '0 */10 * * * *', queue: 'ai' }],
-        handler: async ({ req }) => ({ output: await explainControlsJob(req.payload) }),
+        handler: async ({ input, req }) => ({
+          output: await explainControlsJob(req.payload, aiRunDeps(input)),
+        }),
       },
       {
         // Capa LLM: off until SIAM_AI_ASSET_MODEL is set. Never inside ingestion, which must answer
         // before the agent's timeout.
         slug: 'suggest-asset-types',
         label: 'Suggest asset types with AI',
-        inputSchema: [],
+        // Empty for the scheduled run; «Generar ahora» (platform «IA» section) sends one organization.
+        inputSchema: [
+          { name: 'organization_id', type: 'text' },
+          { name: 'force', type: 'checkbox' },
+        ],
         outputSchema: [
           { name: 'organizations', type: 'number', required: true },
           { name: 'suggested', type: 'number', required: true },
@@ -363,7 +378,9 @@ export default buildConfig({
         ],
         concurrency: { key: () => 'ai:suggest-asset-types', exclusive: true },
         schedule: [{ cron: '0 5-59/10 * * * *', queue: 'ai' }],
-        handler: async ({ req }) => ({ output: await suggestAssetTypesJob(req.payload) }),
+        handler: async ({ input, req }) => ({
+          output: await suggestAssetTypesJob(req.payload, aiRunDeps(input)),
+        }),
       },
       {
         slug: 'reconcile-expired-asset-exclusions',

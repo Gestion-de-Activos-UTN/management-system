@@ -1454,7 +1454,9 @@ it('FOLLOWUP: compact enriched seed covers reassignment, automatic cancellation 
   )!
   expect(upsNetwork.status).toBe('not_evaluable')
   const telnet = (
-    upsNetwork.evidence as { findings: Array<{ service_key: string; previous?: { date: string; date_kind: string } }> }
+    upsNetwork.evidence as {
+      findings: Array<{ service_key: string; previous?: { date: string; date_kind: string } }>
+    }
   ).findings.find(finding => finding.service_key === 'tcp:23')!
   expect(telnet.previous).toMatchObject({ date_kind: 'observation' })
   expect(Date.parse(telnet.previous!.date)).toBe(Date.parse(String(firstScan.scan_end)))

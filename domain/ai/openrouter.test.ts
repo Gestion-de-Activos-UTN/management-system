@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { z } from 'zod'
-import { AiError, chatJson, type ChatJsonDeps } from './openrouter'
+import { AiError, chatJson, repairMessage, type ChatJsonDeps } from './openrouter'
 import { aiConfigFor, normalizeOrganizationAi, parseAiConfig } from './config'
 
 const Schema = z.object({ answer: z.string().max(20) })
@@ -135,6 +135,23 @@ test('chatJson: la validación semántica rechaza con validation_failed', async 
     chatJson({ ...input, validate: () => 'no' }, value),
     (error: AiError) => error.kind === 'validation_failed' && error.usage.tokens_in === 20
   )
+})
+
+test('chatJson: la reparación devuelve la respuesta rechazada y el motivo al modelo', async () => {
+  const { value, calls } = deps([reply('{"answer":"mal"}'), reply('{"answer":"bien"}')])
+  const result = await chatJson(
+    { ...input, validate: output => (output.answer === 'mal' ? 'dice «mal»' : null) },
+    value
+  )
+  assert.deepEqual(result.output, { answer: 'bien' })
+  assert.equal(result.repaired, true)
+  assert.equal((calls[0].body.messages as unknown[]).length, 2)
+  assert.deepEqual(calls[1].body.messages, [
+    { role: 'system', content: 's' },
+    { role: 'user', content: 'u' },
+    { role: 'assistant', content: '{"answer":"mal"}' },
+    { role: 'user', content: repairMessage('dice «mal»') },
+  ])
 })
 
 test('parseAiConfig: cada uso apagado sin modelo o sin clave', () => {

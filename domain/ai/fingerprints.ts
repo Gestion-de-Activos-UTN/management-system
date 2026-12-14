@@ -56,10 +56,28 @@ export interface ControlContext {
   affected: Array<{ asset_type: string; criticality: Criticality }>
 }
 
-const deficiencyReasons = (row: ContributionRow) =>
+/**
+ * The same motive across assets and offices, whatever its priority or adjustments: the explanation
+ * of one motive is tied to this, so an office view can keep only its own motives.
+ */
+export const reasonIdentity = (
+  reason: Pick<
+    ReasonFact,
+    'reason_code' | 'question_key' | 'option_key' | 'check_key' | 'service_key'
+  >
+) =>
+  [
+    reason.reason_code,
+    reason.question_key ?? '',
+    reason.option_key ?? '',
+    reason.check_key ?? '',
+    reason.service_key ?? '',
+  ].join('|')
+
+export const deficiencyReasons = (row: Pick<ContributionRow, 'reasons'>) =>
   ((row.reasons ?? []) as Reason[]).filter(reason => reason.list === 'deficiency')
 
-function fact(reason: Reason): ReasonFact {
+export function reasonFact(reason: Reason): ReasonFact {
   const answer = reason.source.kind === 'answer' ? reason.source : null
   const check = reason.source.kind === 'check' ? reason.source : null
   return {
@@ -109,7 +127,7 @@ export function controlContext(
     const found = deficiencyReasons(row)
     if (!found.length) continue
     for (const reason of found) {
-      const item = fact(reason)
+      const item = reasonFact(reason)
       reasons.set(auditCanonicalJson(item), item)
     }
     const group = { asset_type: row.asset_type ?? 'unknown', criticality: row.criticality }

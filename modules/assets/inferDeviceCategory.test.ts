@@ -156,6 +156,38 @@ test('inferDeviceCategory: marca señales contradictorias cuando dos categorías
     services: [{ port: 445, state: 'open' }],
   })
   assert.equal(conflicting.conflicting, true)
-  assert.equal(inferDeviceCategory({ services: [{ port: 9100, state: 'open' }] }).conflicting, false)
+  assert.equal(
+    inferDeviceCategory({ services: [{ port: 9100, state: 'open' }] }).conflicting,
+    false
+  )
   assert.equal(inferDeviceCategory({}).conflicting, false)
+})
+
+test('inferDeviceCategory: SMB en Linux es Samba (servidor o NAS), no una PC', () => {
+  const result = inferDeviceCategory({
+    vendor: 'Synology',
+    os: { name: 'Linux 5.15', accuracy: 92, device_type: 'general purpose' },
+    services: [
+      { port: 445, state: 'open' },
+      { port: 5000, state: 'open' },
+    ],
+  })
+  assert.equal(result.category, 'server')
+})
+
+test('inferDeviceCategory: un AP con marca de router no se toma por el gateway', () => {
+  const result = inferDeviceCategory({
+    hostname: 'ap-warehouse-01',
+    vendor: 'Cisco',
+    services: [{ port: 443, state: 'open' }],
+  })
+  assert.notEqual(result.tier === 'likely' && result.category, 'gateway')
+})
+
+test('inferDeviceCategory: solo SSH no alcanza para «probable» servidor', () => {
+  const result = inferDeviceCategory({
+    services: [{ port: 22, state: 'open', product: 'OpenSSH' }],
+  })
+  assert.equal(result.category, 'server')
+  assert.equal(result.tier, 'possible')
 })

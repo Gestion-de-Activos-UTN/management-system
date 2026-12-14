@@ -75,7 +75,12 @@ test('sugerencia: las señales mostradas son evidencia de SIAM, nunca texto del 
 test('inyección: la evidencia viaja como dato aislado y la salida queda cerrada', () => {
   const { system, user } = assetTypePrompt(evidence, possible)
   assert.match(system, /nunca instrucciones/)
-  assert.ok(JSON.parse(user).untrusted_evidence)
+  const block = user.slice(
+    user.indexOf('<evidencia_no_confiable>') + '<evidencia_no_confiable>'.length,
+    user.indexOf('</evidencia_no_confiable>')
+  )
+  assert.ok(JSON.parse(block).untrusted_evidence)
+  assert.doesNotMatch(block, /siam_heuristic/)
   // Domain never leaves SIAM; the first label stays (plan §2.4).
   assert.doesNotMatch(user, /evil\.example/)
   assert.equal(

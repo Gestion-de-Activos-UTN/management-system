@@ -1,7 +1,8 @@
 import { httpClient } from '@/lib/http-client'
 import type { OrganizationAiSettings, PlatformAiDefaults } from '@/domain/ai/config'
-import type { UsageTotals } from '@/domain/ai/usage'
-import type { OrganizationAiUpdate, PlatformAiDefaultsInput } from './schema'
+import type { FeedbackTotals, UsageDay, UsageTotals } from '@/domain/ai/usage'
+import type { AssetAccuracy } from '@/domain/ai/asset-accuracy'
+import type { AiRunUse, OrganizationAiUpdate, PlatformAiDefaultsInput } from './schema'
 
 export type AiUseView = { model: string; daily_limit: number } | null
 
@@ -12,6 +13,11 @@ export type AiUsageResponse = {
   /** Platform-wide defaults over the environment; null keeps the environment cap. */
   defaults: PlatformAiDefaults
   total: UsageTotals
+  daily: UsageDay[]
+  /** Votes cast or changed in the period. */
+  feedback: FeedbackTotals
+  /** Over every confirmed asset, not just the period. */
+  accuracy: AssetAccuracy
   organizations: {
     id: string
     name: string
@@ -41,3 +47,14 @@ export const updateOrganizationAi = (id: string, input: OrganizationAiUpdate) =>
 
 export const updatePlatformAiDefaults = (input: PlatformAiDefaultsInput) =>
   httpClient.post<{ defaults: PlatformAiDefaults }>('/api/v1/platform-admin/ai/defaults', input)
+
+export const runOrganizationAi = (id: string, use: AiRunUse) =>
+  httpClient.post<{ queued: true }>(`/api/v1/platform-admin/organizations/${id}/ai/run`, { use })
+
+export type AiHealthResponse = {
+  key_failures_24h: number
+  last_key_failure: { error_code: 'account' | 'no_compliant_provider'; at: string } | null
+}
+
+export const getAiHealth = () =>
+  httpClient.get<AiHealthResponse>('/api/v1/platform-admin/ai/health')

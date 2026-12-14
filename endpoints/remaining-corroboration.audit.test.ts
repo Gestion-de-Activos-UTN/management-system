@@ -51,7 +51,11 @@ it('SEC-02: missing Content-Length is bounded before JSON parsing', async () => 
     headers: new Headers(),
     payload: {},
     json: parse,
-    body: new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(5 * 1024 * 1024 + 1)) } }),
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(5 * 1024 * 1024 + 1))
+      },
+    }),
   } as unknown as PayloadRequest)) as Response
   expect(response.status).toBe(413)
   expect(parse).not.toHaveBeenCalled()
@@ -115,7 +119,9 @@ it('SEC-26: quota requests all records and includes the 5001st agent', async () 
   })
   const quota = await getAgentQuota({ find } as unknown as Payload, 'g')
   expect(quota.used).toBe(5001)
-  expect(find.mock.calls.find(([a]) => a.collection === 'agents')?.[0]).toMatchObject({ pagination: false })
+  expect(find.mock.calls.find(([a]) => a.collection === 'agents')?.[0]).toMatchObject({
+    pagination: false,
+  })
   expect(find.mock.calls.filter(([a]) => a.collection === 'agents')).toHaveLength(1)
 })
 
@@ -179,7 +185,9 @@ it('SEC-51: refresh processes remaining organizations and retains failure for re
   const req = {
     payload: { find: async () => ({ docs: [{ id: 'first' }, { id: 'second' }, { id: 'third' }] }) },
   }
-  await expect((task as any).handler({ req, input: {} })).rejects.toThrow('could not queue every organization')
+  await expect((task as any).handler({ req, input: {} })).rejects.toThrow(
+    'could not queue every organization'
+  )
   expect(enqueue.mock.calls.map(call => call[1])).toEqual(['first', 'second', 'third'])
 })
 
@@ -193,10 +201,23 @@ it('SEC-12: a relevant service beyond 500 results is included through bounded pa
     severity: 'high',
   }))
   const create = vi.fn(async args => args.data)
-  const find = vi.fn(async ({ collection, limit, page = 1 }: { collection: string; limit: number; page?: number }) =>
-    collection === 'compliance-results'
-      ? { docs: prior.slice((page - 1) * limit, page * limit), totalDocs: 501, hasNextPage: page * limit < prior.length }
-      : { docs: [] }
+  const find = vi.fn(
+    async ({
+      collection,
+      limit,
+      page = 1,
+    }: {
+      collection: string
+      limit: number
+      page?: number
+    }) =>
+      collection === 'compliance-results'
+        ? {
+            docs: prior.slice((page - 1) * limit, page * limit),
+            totalDocs: 501,
+            hasNextPage: page * limit < prior.length,
+          }
+        : { docs: [] }
   )
   const findByID = async () => ({
     id: 'a',
@@ -233,15 +254,25 @@ it('SEC-13: office cycle beyond 500 candidates is evaluated', async () => {
       return { docs: [{ features: { security_assessments: true } }] }
     if (collection === 'assessment-instances')
       return {
-        docs: [...Array.from({ length: 500 }, (_, i) => ({
-          id: `cycle${i}`,
-          organization: 'g',
-          office: 'o',
-          asset: 'a',
-          scope: 'asset',
-          policy_key: 'essential',
-          policy_version: 2,
-        })), { id: 'office-cycle', organization: 'g', office: 'o', scope: 'office', policy_key: 'essential', policy_version: 2 }],
+        docs: [
+          ...Array.from({ length: 500 }, (_, i) => ({
+            id: `cycle${i}`,
+            organization: 'g',
+            office: 'o',
+            asset: 'a',
+            scope: 'asset',
+            policy_key: 'essential',
+            policy_version: 2,
+          })),
+          {
+            id: 'office-cycle',
+            organization: 'g',
+            office: 'o',
+            scope: 'office',
+            policy_key: 'essential',
+            policy_version: 2,
+          },
+        ],
         totalDocs: 501,
         hasNextPage: true,
       }
@@ -281,7 +312,9 @@ it('SEC-29: list returns the complete 5001-record history without truncation', a
   const response = (await assessmentsListEndpoint.handler!(req)) as Response
   const data = await response.json()
   expect(data.totalDocs).toBe(5001)
-  expect(find.mock.calls.find(([a]) => a.collection === 'assessment-instances')?.[0]).toMatchObject({ pagination: false })
+  expect(find.mock.calls.find(([a]) => a.collection === 'assessment-instances')?.[0]).toMatchObject(
+    { pagination: false }
+  )
   expect(data.hasNextPage).toBe(false)
 })
 
@@ -319,7 +352,9 @@ it('SEC-28: bulk preview includes the 5001st target without an arbitrary answer-
     { payload: fake } as PayloadRequest
   )
   expect(preview.applicable).toHaveLength(5001)
-  expect(find.mock.calls.find(([arg]) => arg.collection === 'assessment-answers')?.[0]).toMatchObject({ pagination: false, select: { assessment: true } })
+  expect(
+    find.mock.calls.find(([arg]) => arg.collection === 'assessment-answers')?.[0]
+  ).toMatchObject({ pagination: false, select: { assessment: true } })
 })
 
 it('SEC-30: policy reconciliation includes the 1001st office', async () => {

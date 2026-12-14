@@ -1,4 +1,4 @@
-import type { AiRequest } from '@/app/types/payload-types'
+import type { AiFeedback, AiRequest } from '@/app/types/payload-types'
 import type { AiErrorKind } from './openrouter'
 
 // Platform «IA» section: sums ai-requests rows of a period in TypeScript, typed with AiRequest
@@ -8,7 +8,14 @@ import type { AiErrorKind } from './openrouter'
 
 export type UsageRow = Pick<
   AiRequest,
-  'organization' | 'kind' | 'outcome' | 'error_code' | 'tokens_in' | 'tokens_out' | 'cost'
+  | 'organization'
+  | 'kind'
+  | 'outcome'
+  | 'error_code'
+  | 'tokens_in'
+  | 'tokens_out'
+  | 'cost'
+  | 'createdAt'
 >
 
 export interface UsageTotals {
@@ -50,4 +57,52 @@ export function summarizeAiUsage(rows: readonly UsageRow[]) {
     add((byOrganization[organizationId] ??= emptyTotals()), row)
   }
   return { total, byOrganization }
+}
+
+export interface UsageDay {
+  /** UTC day, YYYY-MM-DD. */
+  date: string
+  cost: number
+  generated: number
+  failed: number
+}
+
+/** One entry per UTC day of the period, oldest first; days without requests count zero. */
+export function dailyAiUsage(rows: readonly UsageRow[], days: number, now: Date): UsageDay[] {
+  const series: UsageDay[] = []
+  const byDate = new Map<string, UsageDay>()
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const date = new Date(now.getTime() - i * 86_400_000).toISOString().slice(0, 10)
+    const day = { date, cost: 0, generated: 0, failed: 0 }
+    series.push(day)
+    byDate.set(date, day)
+  }
+  for (const row of rows) {
+    const day = byDate.get(row.createdAt.slice(0, 10))
+    if (!day) continue
+    day.cost += row.cost ?? 0
+    day[row.outcome] += 1
+  }
+  return series
+}
+
+export type FeedbackRow = Pick<AiFeedback, 'vote' | 'reason'>
+
+export interface FeedbackTotals {
+  up: number
+  down: number
+  reasons: Record<NonNullable<AiFeedback['reason']>, number>
+}
+
+export function summarizeFeedback(rows: readonly FeedbackRow[]): FeedbackTotals {
+  const totals: FeedbackTotals = {
+    up: 0,
+    down: 0,
+    reasons: { incorrect: 0, unclear: 0, not_applicable: 0 },
+  }
+  for (const row of rows) {
+    totals[row.vote] += 1
+    if (row.vote === 'down' && row.reason) totals.reasons[row.reason] += 1
+  }
+  return totals
 }
