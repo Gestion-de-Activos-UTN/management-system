@@ -75,6 +75,34 @@ test('textProblem: solo cita normas y artículos de la ficha, en cualquier forma
     assert.match(problem(text) ?? '', /norma o un artículo/, text)
 })
 
+test('citationNumbers: normas citadas por su nombre y listas de números', () => {
+  for (const [text, expected] of [
+    ['La Ley de Protección de Datos Personales N° 25.326 obliga.', ['25326']],
+    ['La Ley de Protección de Datos Personales 25326 obliga.', ['25326']],
+    ['El Decreto Reglamentario 1558/2001.', ['15582001']],
+    ['Las leyes 25.326, 26.388 y 27.401.', ['25326', '26388', '27401']],
+    ['Los artículos 9 y 10.', ['9', '10']],
+    ['Ver arts. 9, 10 bis y 12.', ['9', '10', '12']],
+    // Not citations: a wrong match rejects a good, already paid answer.
+    ['La ley exige conservar registros durante 90 días.', []],
+    ['La ley y la ISO 27001 lo recomiendan.', []],
+    ['Según la ley, usar TLS 1.2.', []],
+    ['El artículo 9 y 30 días de plazo.', ['9']],
+    ['La Ley 25.326, 2FA y respaldos.', ['25326']],
+  ] as const)
+    assert.deepEqual(citationNumbers(text), expected, text)
+})
+
+test('citationNumbers: texto hostil del largo máximo no dispara el backtracking', () => {
+  const started = performance.now()
+  for (const unit of ['ley ', 'ley n ° ', `ley${' '.repeat(70)}`, 'ley de datos personales '])
+    citationNumbers(unit.repeat(2000).slice(0, 2000))
+  for (const unit of ['1', '1.', '1/', ', 1', ' y 1', ',  ', ' bis, 1', ' '])
+    citationNumbers(`ley 1${unit.repeat(2000)}`.slice(0, 2000) + 'x')
+  // About 20 ms in practice; wide margin for a busy CI.
+  assert.ok(performance.now() - started < 500)
+})
+
 test('checkExplanation: descarta solo el ítem inválido y recorta a tres', () => {
   const checked = checkExplanation(
     explain([

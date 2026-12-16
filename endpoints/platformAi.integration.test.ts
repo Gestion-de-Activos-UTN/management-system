@@ -464,7 +464,7 @@ test('platform ai: «Generar ahora» encola una corrida forzada auditada, sin du
   assert.equal((await run(crypto.randomUUID(), { use: 'explanations' })).status, 404)
 })
 
-test('platform ai: health cuenta las fallas de la key o del modelo sin llamar a OpenRouter', async () => {
+test('platform ai: health muestra la falla vigente de la key y la limpia con un éxito posterior', async () => {
   const payload = await getPayload({ config })
   const admin = await platformAdmin(payload)
   const { organizationId, officeId } = await seed(payload)
@@ -487,8 +487,22 @@ test('platform ai: health cuenta las fallas de la key o del modelo sin llamar a 
   })
   const after = (await (await health.handler(request(payload, admin))).json()) as {
     key_failures_24h: number
-    last_key_failure: { error_code: string } | null
+    active_key_failure: { error_code: string } | null
   }
   assert.equal(after.key_failures_24h, before.key_failures_24h + 1)
-  assert.equal(after.last_key_failure?.error_code, 'account')
+  assert.equal(after.active_key_failure?.error_code, 'account')
+
+  // The key works again: a generated row (error_code NULL in PostgreSQL) clears it, not the count.
+  // Forced: the account failure blocks this fingerprint for an hour.
+  const recovered = await explainControlsJob(payload, {
+    config: aiOn,
+    organizationIds: [organizationId],
+    now: later(),
+    force: true,
+    explain: async () => ({ output: explanation, usage, dropped: 0, repaired: false }),
+  })
+  assert.ok(recovered.generated > 0)
+  const healthy = (await (await health.handler(request(payload, admin))).json()) as typeof after
+  assert.equal(healthy.active_key_failure, null)
+  assert.equal(healthy.key_failures_24h, after.key_failures_24h)
 })

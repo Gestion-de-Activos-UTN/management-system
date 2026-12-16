@@ -56,13 +56,29 @@ const METRIC_WORD =
   /^(índice|indice|cobertura|prioridad|importancia|puntos?|puntaje|deficiencia|deficiencias|porcentaje)$/i
 const ASSET_COUNT =
   /\b\d+\s+(?:de\s+(?:sus|los|las)\s+)?(?:equipos?|activos?|dispositivos?|servidor(?:es)?|computadoras?|pcs?|notebooks?|tel[eé]fonos?|celulares?|m[oó]viles?|impresoras?|routers?|gateways?|switch(?:es)?|puntos de acceso|repositorios?|licencias?|cuentas?|usuarios?|oficinas?|servicios?|puertos?)\b/i
-// «Ley 25.326», «Ley N° 25326», «Resolución 47/2018», «art. 9», «artículo 153 bis».
-const CITATION =
-  /\b(?:ley(?:es)?|decretos?|resoluci[oó]n(?:es)?|disposici[oó]n(?:es)?|art[ií]culos?|art\.)\s*(?:n(?:ro)?\.?\s*[°º]?\s*|n[uú]mero\s*)?(\d[\d./]*\d|\d)/giu
+// Citations: «Ley 25.326», «Ley N° 25326», «Resolución 47/2018», «art. 9», «artículos 9, 10 bis y 12»,
+// «Ley de Protección de Datos Personales N° 25.326».
+const NORM =
+  '\\b(?:ley(?:es)?|decretos?|resoluci[oó]n(?:es)?|disposici[oó]n(?:es)?|art[ií]culos?|arts?\\.)'
+const NUMBER = '(?:\\d[\\d./]*\\d|\\d)'
+const MARK = '(?:n\\.?\\s*[°º]\\s*|nro\\.?\\s*|n[uú]mero\\s*)'
+// Words between the norm and its number count only when the number looks like a norm's (marked,
+// «25.326», «1558/2001» or five digits), never across a sentence or an ISO/IEC standard: «la ley
+// exige conservar registros durante 90 días» is not a citation. The bound also keeps it linear.
+const NAME = `(?:(?!\\biso\\b|\\biec\\b)[^\\d.;:\\n]){0,80}?(?=${MARK}\\d|\\d{1,2}\\.\\d{3}(?!\\d)|\\d{2,5}/\\d{2,4}(?!\\d)|\\d{5}(?!\\d))`
+const BIS = '(?:\\s*(?:bis|ter))?'
+// Next number of a list, unless it is something else: «artículo 9 y 30 días», «Ley 25.326, 2FA».
+const NEXT = `\\s*(?:,\\s*(?:y\\s+)?|\\s(?:y|e|o|u|al?)\\s+)${MARK}?${NUMBER}(?![\\d\\p{L}]|\\s*(?:d[ií]as?|horas?|semanas?|mes(?:es)?|años?|minutos?)(?!\\p{L}))${BIS}`
+const CITATION = new RegExp(
+  `${NORM}\\s*(?:n\\.?\\s*)?(?:${NAME})?${MARK}?(${NUMBER}${BIS}(?:${NEXT})*)`,
+  'giu'
+)
 
 /** Numbers of the norms and articles a text cites, without dots, slashes or spaces. */
 export const citationNumbers = (text: string) =>
-  [...text.matchAll(CITATION)].map(match => match[1].replace(/\D/g, ''))
+  [...text.matchAll(CITATION)].flatMap(match =>
+    [...match[1].matchAll(new RegExp(NUMBER, 'g'))].map(([number]) => number.replace(/\D/g, ''))
+  )
 
 /** Why one piece of text cannot be shown, or null. */
 export function textProblem(text: string, rules: Pick<ExplanationRules, 'controls' | 'citations'>) {

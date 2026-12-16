@@ -53,7 +53,8 @@ export const runOrganizationAi = (id: string, use: AiRunUse) =>
 
 export type AiHealthResponse = {
   key_failures_24h: number
-  last_key_failure: { error_code: 'account' | 'no_compliant_provider'; at: string } | null
+  /** Null once a later request got an answer. */
+  active_key_failure: { error_code: 'account' | 'no_compliant_provider'; at: string } | null
 }
 
 export const getAiHealth = () =>

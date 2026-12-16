@@ -615,7 +615,7 @@ export const AUDIT_MARKERS: readonly MarkerEntry[] = [
   {
     id: 'A074',
     file: 'domain/risk/recover-jobs.ts',
-    text: 'this action must emit an AuditLogs entry (recovery of abandoned risk/maintenance jobs)',
+    text: 'this action must emit an AuditLogs entry (recovery of abandoned risk/maintenance/ai jobs)',
     status: 'pending',
     actions: ['jobs.recover'],
     phase: 'F8',

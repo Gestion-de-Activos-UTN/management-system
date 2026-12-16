@@ -70,8 +70,8 @@ function AdminProtectedLayoutInner({ children }: { children: React.ReactNode }) 
       label: 'Inteligencia artificial',
       href: `/artificial-intelligence${suffix}`,
       icon: <Bot size={18} strokeWidth={1.5} />,
-      badge: aiHealth.data?.key_failures_24h ? (
-        <Tooltip label="La key o el modelo de IA fallaron en las últimas 24 h">
+      badge: aiHealth.data?.active_key_failure ? (
+        <Tooltip label="La key o el modelo de IA están fallando">
           <Badge color="red" size="sm" circle aria-label="La IA tiene fallas">
             !
           </Badge>

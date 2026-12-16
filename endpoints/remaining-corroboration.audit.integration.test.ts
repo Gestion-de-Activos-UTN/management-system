@@ -634,7 +634,10 @@ it('SEC-57 regression: real worker killed inside handler leaves processing=true 
     (await payload.findByID({ collection: 'payload-jobs', id: job.id, overrideAccess: true }))
       .processing
   ).toBe(true)
+  // The process under test is the worker: with jobs disabled, startup recovers nothing.
+  vi.stubEnv('PAYLOAD_DISABLE_JOBS', '0')
   await payload.config.onInit!(payload)
+  vi.unstubAllEnvs()
   expect(
     (await payload.findByID({ collection: 'payload-jobs', id: job.id, overrideAccess: true }))
       .processing

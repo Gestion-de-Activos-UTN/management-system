@@ -71,7 +71,7 @@ export default function AiPage() {
   const usage = useAiUsage(days)
   const key = useAiKey()
   const health = useAiHealth()
-  const keyFailure = health.data?.last_key_failure
+  const keyFailure = health.data?.active_key_failure
   const [suspendTarget, setSuspendTarget] = useState<Row | null>(null)
   const [limitsTarget, setLimitsTarget] = useState<AiLimitsTarget | null>(null)
   const run = useRunOrganizationAi()
@@ -102,8 +102,8 @@ export default function AiPage() {
             <Button
               variant="light"
               leftSection={<RefreshCw size={16} strokeWidth={1.5} />}
-              loading={usage.isFetching || key.isFetching}
-              onClick={() => void Promise.all([usage.refetch(), key.refetch()])}
+              loading={usage.isFetching || key.isFetching || health.isFetching}
+              onClick={() => void Promise.all([usage.refetch(), key.refetch(), health.refetch()])}
             >
               Actualizar
             </Button>

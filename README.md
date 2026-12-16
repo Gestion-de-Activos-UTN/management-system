@@ -59,8 +59,9 @@ Las mutaciones cubiertas de activos y assessments guardan el job de recálculo e
 transacción. La vista de riesgo muestra recálculo pendiente/en curso o fallo, conservando el
 último score disponible. Los jobs de riesgo tienen reintentos; los barridos actuales siguen activos.
 
-La recuperación al arrancar libera jobs abandonados de `risk` y `maintenance`. Supone **un único
-worker**. Si varios procesos comparten la base, establecer `SIAM_JOB_RECOVERY_ON_START=0` y
+La recuperación al arrancar libera jobs abandonados de `risk`, `maintenance` y `ai`. Supone **un único
+worker**: con varios, liberaría jobs activos de otro, y en `ai` eso paga dos veces los mismos pedidos.
+Un proceso con `PAYLOAD_DISABLE_JOBS=1` (tests, scripts) no recupera nada. Si varios procesos comparten la base, establecer `SIAM_JOB_RECOVERY_ON_START=0` y
 añadir leases antes de activar recuperación compartida. La opción no implementa leases.
 
 ## Login del frontend (Admin Portal / Portal de Organización)

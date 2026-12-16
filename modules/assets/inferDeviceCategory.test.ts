@@ -175,6 +175,16 @@ test('inferDeviceCategory: SMB en Linux es Samba (servidor o NAS), no una PC', (
   assert.equal(result.category, 'server')
 })
 
+test('inferDeviceCategory: RDP en Linux es un escritorio, no un servidor', () => {
+  const services = [{ port: 3389, state: 'open' }]
+  assert.equal(
+    inferDeviceCategory({ os: { name: 'Linux 5.15' }, services }).category,
+    'workstation'
+  )
+  // A server distribution with a desktop contradicts itself: left to the AI and the person.
+  assert.equal(inferDeviceCategory({ os: { name: 'Ubuntu 22.04' }, services }).conflicting, true)
+})
+
 test('inferDeviceCategory: un AP con marca de router no se toma por el gateway', () => {
   const result = inferDeviceCategory({
     hostname: 'ap-warehouse-01',

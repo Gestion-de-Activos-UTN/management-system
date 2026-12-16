@@ -293,13 +293,14 @@ export function inferDeviceCategory(asset: DeviceInferenceInput): DeviceInferenc
     }
   }
 
-  // SMB/RDP point to a PC on Windows; on Linux, SMB is Samba sharing files: a server or NAS.
+  // SMB/RDP point to a PC on Windows; on Linux, SMB is Samba sharing files: a server or NAS. RDP
+  // (3389) stays a desktop on both: xrdp serves a graphical session.
   const linuxOs = /linux|ubuntu|debian|centos|red hat|fedora/i.test(osName)
   if (ports.length > 0) {
     for (const hint of PORT_HINTS) {
       const matched = hint.ports.find(p => ports.includes(p))
       if (!matched) continue
-      if (hint.category === 'workstation' && linuxOs)
+      if (hint.category === 'workstation' && linuxOs && matched !== 3389)
         add('server', hint.weight, `puerto ${matched} abierto en Linux`)
       else add(hint.category, hint.weight, `puerto ${matched} abierto`)
     }

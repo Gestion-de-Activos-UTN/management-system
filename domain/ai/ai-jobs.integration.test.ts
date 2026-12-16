@@ -35,6 +35,12 @@ const config_ = (assetLimit = 1): AiConfig => ({
   explanation: { enabled: true, model: 'test/explain', dailyLimit: 30 },
   asset: { enabled: true, model: 'test/asset', dailyLimit: assetLimit },
 })
+// risk/latest reads its config from process.env (aiConfig()): without these the explanations are
+// `unavailable` wherever the environment has no AI configured (CI, the host).
+Object.assign(process.env, {
+  OPENROUTER_API_KEY: 'test-key',
+  SIAM_AI_EXPLANATION_MODEL: 'test/explain',
+})
 // Past the 30-minute quiet period of the evaluation just written.
 const later = () => new Date(Date.now() + 60 * 60 * 1000)
 
@@ -396,9 +402,7 @@ test('risk/latest: la oficina recibe solo sus motivos; nunca en una evaluación 
   const organization = await call()
   assert.ok(organization.deficiencies.length > 0)
   const orgView = organization.explanations?.['A.8.2']
-  // The endpoint fingerprints with the environment's model, the job here with a test one: stale is
-  // fine, what is checked is which motives each scope receives.
-  assert.ok(['current', 'stale'].includes(orgView?.status ?? ''))
+  assert.equal(orgView?.status, 'current')
   assert.equal(orgView?.text?.resumen, explanation.resumen)
   assert.equal(organization.maturity_unknown, true)
   const officeResponse = await call(`?office_id=${office.id}`)

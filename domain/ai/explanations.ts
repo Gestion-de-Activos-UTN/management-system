@@ -2,10 +2,17 @@ import type { Payload } from 'payload'
 import type { AiRequest, RiskContribution } from '@/app/types/payload-types'
 import { maturityLevel, type MaturityLevel } from '@/domain/organizations/maturity'
 import { createLocalReq } from 'payload'
+import { listedPriority, type Reason } from '@/domain/risk/priority'
 import { organizationFeatures } from '@/domain/subscriptions/features'
 import { aiConfig, organizationAiConfig, type AiConfig } from './config'
 import { isBlockingFailure, recordAiRequest, requestsToday, stopsRun } from './ai-requests'
-import { EXPLANATION_PROMPT_VERSION, explainControl, motiveHeading } from './explain-control'
+import {
+  EXPLANATION_PROMPT_VERSION,
+  MAX_PROMPT_MOTIVES,
+  explainControl,
+  explanationMaterial,
+  motiveHeading,
+} from './explain-control'
 import {
   controlContext,
   controlFingerprint,
@@ -133,7 +140,8 @@ const view = (status: ExplanationStatus, row: Row): ExplanationState => ({
  * Pure: what one scope is shown of the organization's explanations. Each control keeps only the
  * motives the scope's own deficiencies have (never text about another office), titled with SIAM's
  * label; with part of them hidden the summary goes too. A control outside the scope, or left
- * without motives, shows no AI text.
+ * without motives, shows no AI text: `pending` when a stale text is about to be replaced by one that
+ * covers what the scope lists.
  */
 export function explanationViews(
   states: Record<string, ExplanationState>,
@@ -159,7 +167,13 @@ export function explanationViews(
       .filter(motive => facts.has(motive.motivo))
       .map(motive => ({ ...motive, ...motiveHeading(facts.get(motive.motivo)!) }))
     if (!motivos.length) {
-      result[controlKey] = { status: 'unavailable' }
+      const listed = scopeRows.some(
+        row =>
+          row.control_key === controlKey && listedPriority((row.reasons ?? []) as Reason[]) !== null
+      )
+      result[controlKey] = {
+        status: state.status === 'stale' && listed ? 'pending' : 'unavailable',
+      }
       continue
     }
     const partial = options.partialScope && motivos.length < state.text.motivos.length
@@ -191,7 +205,7 @@ export function explainableControls(input: OrganizationExplanationInput, model: 
     return {
       controlKey,
       context,
-      fingerprint: controlFingerprint(context, input.maturity, versions),
+      fingerprint: controlFingerprint(explanationMaterial(context, input.maturity), versions),
     }
   })
 }
@@ -292,9 +306,9 @@ export async function latestOrganizationContributions(payload: Payload, organiza
       depth: 0,
       pagination: false,
       where: { evaluation: { equals: evaluation.id } },
-      select: { control_key: true, asset_type: true, criticality: true, reasons: true },
+      select: { control_key: true, reasons: true },
     })
-  ).docs as Pick<RiskContribution, 'control_key' | 'asset_type' | 'criticality' | 'reasons'>[]
+  ).docs as Pick<RiskContribution, 'control_key' | 'reasons'>[]
   return { evaluatedAt: new Date(evaluation.evaluated_at), rows: rows as ContributionRow[] }
 }
 
@@ -371,6 +385,19 @@ export async function explainControlsJob(payload: Payload, deps: JobDeps = {}) {
     for (const control of todo) {
       if (remaining <= 0) break
       remaining -= 1
+      // Here and not in promptMotives, which also runs on every page read.
+      const motives = new Set(control.context.reasons.map(reasonIdentity)).size
+      if (motives > MAX_PROMPT_MOTIVES)
+        payload.logger.warn(
+          {
+            job: 'explain-controls',
+            organization_id: organizationId,
+            control_key: control.controlKey,
+            motives,
+            sent: MAX_PROMPT_MOTIVES,
+          },
+          '[ai] explain-controls: motivos sin explicar por el tope por control'
+        )
       const result = await generate(
         explain,
         config.apiKey,

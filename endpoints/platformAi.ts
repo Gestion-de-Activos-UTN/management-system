@@ -8,7 +8,7 @@ import {
   type AiUseConfig,
 } from '@/domain/ai/config'
 import { AI_DEFAULTS_LOCK, updatePlatformAiDefaults } from '@/domain/ai/ai-defaults'
-import { requestsToday } from '@/domain/ai/ai-requests'
+import { activeKeyFailure, latestConclusiveRequests, requestsToday } from '@/domain/ai/ai-requests'
 import { KEY_LEVEL_AI_ERRORS } from '@/domain/ai/openrouter'
 import {
   dailyAiUsage,
@@ -220,8 +220,9 @@ const organizationAiEndpoint: Endpoint = {
 }
 
 /**
- * Failures of the key or the model in the last 24 h, for the sidebar dot and the page alert. Only
- * the local database: it never calls OpenRouter, so it adds no latency to navigation.
+ * Key or model failure still standing (a later answer clears it), for the sidebar dot and the page
+ * alert, plus how many there were in 24 h. Only the local database: it never calls OpenRouter, so it
+ * adds no latency to navigation.
  */
 const aiHealthEndpoint: Endpoint = {
   path: '/v1/platform-admin/ai/health',
@@ -230,23 +231,22 @@ const aiHealthEndpoint: Endpoint = {
     const ctx = await requirePlatformAdmin(req)
     if (ctx instanceof Response) return ctx
     const since = new Date(Date.now() - DAY_MS).toISOString()
-    const failures = await req.payload.find({
-      collection: 'ai-requests',
-      overrideAccess: true,
-      depth: 0,
-      limit: 1,
-      sort: '-createdAt',
-      select: { error_code: true, createdAt: true },
-      where: {
-        createdAt: { greater_than_equal: since },
-        error_code: { in: [...KEY_LEVEL_AI_ERRORS] },
-      },
-      req,
-    })
-    const last = failures.docs[0]
+    const [failures, latest] = await Promise.all([
+      req.payload.count({
+        collection: 'ai-requests',
+        overrideAccess: true,
+        where: {
+          createdAt: { greater_than_equal: since },
+          error_code: { in: [...KEY_LEVEL_AI_ERRORS] },
+        },
+        req,
+      }),
+      latestConclusiveRequests(req.payload, since),
+    ])
+    const active = activeKeyFailure(latest)
     return json({
       key_failures_24h: failures.totalDocs,
-      last_key_failure: last ? { error_code: last.error_code, at: last.createdAt } : null,
+      active_key_failure: active ? { error_code: active.error_code, at: active.createdAt } : null,
     })
   },
 }

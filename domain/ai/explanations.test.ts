@@ -131,3 +131,16 @@ test('vistas: sin motivos en común no hay texto de IA', () => {
   const view = explanationViews(states, rowsWith('cloud_only'), { partialScope: true })['A.8.13']
   assert.deepEqual(view, { status: 'unavailable' })
 })
+
+test('vistas: un texto viejo sin motivos en común está en preparación, si el alcance lista el control', () => {
+  const stale = { 'A.8.13': { ...states['A.8.13'], status: 'stale' as const } }
+  const status = (priority: string) =>
+    explanationViews(
+      stale,
+      [{ control_key: 'A.8.13', reasons: [reason('personal_cloud', priority)] }],
+      { partialScope: false }
+    )['A.8.13']
+  assert.deepEqual(status('medium'), { status: 'pending' })
+  // Low only: never listed, so no explanation is on its way for it.
+  assert.deepEqual(status('low'), { status: 'unavailable' })
+})

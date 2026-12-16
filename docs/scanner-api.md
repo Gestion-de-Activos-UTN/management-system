@@ -474,7 +474,7 @@ Tareas programadas relacionadas con este feature:
 
 Los agentes que pasan a `offline` por falta de heartbeat no generan evento: `Agents.afterChange` solo corre cuando se escribe el agente. El estado "en línea" cambiado por el simple paso del tiempo lo recoge `refresh-risk`.
 
-**Recuperación de jobs.** `onInit: recoverJobsOnStartup` (`domain/risk/recover-jobs.ts`): al arrancar, pone `processing: false` en todos los jobs de las colas `risk` y `maintenance` que quedaron en `processing: true`. Supone que este proceso es el único worker: con workers compartidos se desactiva con `SIAM_JOB_RECOVERY_ON_START=0`.
+**Recuperación de jobs.** `onInit: recoverJobsOnStartup` (`domain/risk/recover-jobs.ts`): al arrancar, pone `processing: false` en todos los jobs de las colas `risk`, `maintenance` y `ai` que quedaron en `processing: true`, salvo con `PAYLOAD_DISABLE_JOBS=1` (un proceso que no ejecuta jobs). Supone que este proceso es el único worker: con workers compartidos se desactiva con `SIAM_JOB_RECOVERY_ON_START=0`.
 
 ### 8.3 Retención de evidencia cruda (`expireRawScanPayloads`)
 

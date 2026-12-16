@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Reason } from '@/domain/risk/priority'
+import { explanationMaterial } from './explain-control'
 import {
   assetEvidence,
   controlContext,
@@ -34,15 +35,13 @@ function row(
 ): ContributionRow {
   return {
     control_key: 'A.8.13',
-    asset_type: 'server',
-    criticality: 'high',
     reasons: reasons ?? [reason(`asset:${asset}`)],
     ...overrides,
   }
 }
 
 const fingerprint = (rows: ContributionRow[], maturity: 'initial' | null = null, v = versions) =>
-  controlFingerprint(controlContext(rows, 'A.8.13'), maturity, v)
+  controlFingerprint(explanationMaterial(controlContext(rows, 'A.8.13'), maturity), v)
 
 test('huella material: cantidad de activos y orden no la cambian', () => {
   const base = fingerprint([row('1')])
@@ -50,7 +49,7 @@ test('huella material: cantidad de activos y orden no la cambian', () => {
   assert.equal(fingerprint([row('3'), row('1')]), base)
 })
 
-test('huella material: motivo nuevo, prioridad, clase, tipo y criticidad la cambian', () => {
+test('huella material: motivo nuevo, clase y dejar de ser obligatorio la cambian', () => {
   const base = fingerprint([row('1')])
   const changes = [
     [
@@ -61,12 +60,18 @@ test('huella material: motivo nuevo, prioridad, clase, tipo y criticidad la camb
         }),
       ]),
     ],
-    [row('1', {}, [reason('asset:1', { priority: 'critical' })])],
+    [row('1', {}, [reason('asset:1', { priority: 'low' })])],
     [row('1', {}, [reason('asset:1', { class: 'improvement' })])],
-    [row('1', { asset_type: 'workstation' })],
-    [row('1'), row('2', { criticality: 'critical' })],
   ]
   for (const rows of changes) assert.notEqual(fingerprint(rows), base)
+})
+
+test('huella material: lo que depende de los equipos de una oficina no la cambia', () => {
+  const elevated = reason('asset:2', {
+    priority: 'critical',
+    adjustments: ['critical_combination'],
+  })
+  assert.equal(fingerprint([row('1'), row('2', {}, [elevated])]), fingerprint([row('1')]))
 })
 
 test('huella material: madurez y versiones la cambian', () => {
@@ -84,7 +89,7 @@ test('huella material: solo motivos de la lista deficiencias; pendientes no cuen
     priority: null,
   })
   const base = fingerprint([row('1')])
-  assert.equal(fingerprint([row('1'), row('9', { asset_type: 'mobile' }, [pending])]), base)
+  assert.equal(fingerprint([row('1'), row('9', {}, [pending])]), base)
   assert.deepEqual(listedDeficiencyControls([row('9', {}, [pending])]), [])
   assert.deepEqual(listedDeficiencyControls([row('1')]), ['A.8.13'])
 })
