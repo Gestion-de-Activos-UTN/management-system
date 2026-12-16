@@ -10,15 +10,23 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
   <MantineProvider theme={theme}>{children}</MantineProvider>
 )
 
-const text = {
-  resumen: 'Hay información sin copia de respaldo.',
+const motive = {
+  motivo: 'answer|A.8.13.backup|local_only||',
+  titulo: '¿Cómo se respaldan los datos?',
+  detalle: 'Respondiste: Solo almacenamiento local',
   por_que: 'Se declaró almacenamiento local sin copia.',
   consecuencias: ['Podría perderse información ante una falla.'],
   acciones: ['Definir un respaldo periódico.'],
 }
+const text = {
+  resumen: 'El control busca que la información pueda recuperarse.',
+  motivos: [motive],
+}
 
-const renderState = (explanation: ExplanationView) =>
-  render(<ControlExplanation explanation={explanation} />, { wrapper: Wrapper })
+const renderState = (explanation: ExplanationView, maturityUnknown = false) =>
+  render(<ControlExplanation explanation={explanation} maturityUnknown={maturityUnknown} />, {
+    wrapper: Wrapper,
+  })
 
 describe('ControlExplanation', () => {
   it('pending: solo el aviso de preparación', () => {
@@ -35,6 +43,9 @@ describe('ControlExplanation', () => {
     })
     expect(screen.getByText(/Generado por IA/)).toBeTruthy()
     expect(screen.getByText(text.resumen)).toBeTruthy()
+    // The motive heading is SIAM's label, never model text.
+    expect(screen.getByText(motive.titulo)).toBeTruthy()
+    expect(screen.getByText(motive.detalle)).toBeTruthy()
     expect(screen.getByText('Qué podría pasar')).toBeTruthy()
     expect(container.querySelector('ol')).toBeTruthy()
     expect(container.querySelector('ul')).toBeTruthy()
@@ -45,6 +56,13 @@ describe('ControlExplanation', () => {
     renderState({ status: 'stale', text, generated_at: '2026-12-01T10:00:00.000Z' })
     expect(screen.getByText(/se actualizará en breve/)).toBeTruthy()
     expect(screen.getByText(text.resumen)).toBeTruthy()
+  })
+
+  it('alcance parcial: sin resumen, con la nota de alcance; madurez desconocida avisada', () => {
+    renderState({ status: 'current', text: { motivos: [motive] }, partial: true }, true)
+    expect(screen.getByText(/solo lo que corresponde a este alcance/)).toBeTruthy()
+    expect(screen.getByText(/perfil de madurez/)).toBeTruthy()
+    expect(screen.getByText(motive.por_que)).toBeTruthy()
   })
 
   it('unavailable o sin estado: nada', () => {

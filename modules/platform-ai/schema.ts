@@ -34,3 +34,8 @@ export const PlatformAiDefaultsSchema = z.object({
   asset_daily_limit: DailyLimit,
 })
 export type PlatformAiDefaultsInput = z.infer<typeof PlatformAiDefaultsSchema>
+
+/** «Generar ahora»: which AI job to run for one organization. */
+export const AI_RUN_USES = ['explanations', 'asset_types'] as const
+export const AiRunSchema = z.object({ use: z.enum(AI_RUN_USES) })
+export type AiRunUse = (typeof AI_RUN_USES)[number]

@@ -16,6 +16,8 @@ export type SidebarItem = {
   icon: ReactNode
   // Optional nested sub-sections (e.g. Inventory -> Snapshot History).
   children?: SidebarItem[]
+  // Optional status mark at the end of the row (e.g. an alert dot); ignored with children.
+  badge?: ReactNode
 }
 
 function isActivePath(pathname: string, href: string): boolean {
@@ -76,7 +78,9 @@ function SidebarNavItem({
             >
               {opened ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
             </ActionIcon>
-          ) : undefined
+          ) : (
+            item.badge
+          )
         }
         active={active}
         variant="filled"

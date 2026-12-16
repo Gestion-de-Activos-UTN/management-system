@@ -26,7 +26,9 @@ import {
 } from '../risk-controls'
 import { controlTitle } from '../risk-labels'
 import type { DeficiencyItemDTO, PendingItemDTO, RiskEvaluationDTO } from '../service'
+import type { AiFeedbackInput } from '../schema'
 import { ControlExplanation } from './ControlExplanation'
+import { ExplanationVote } from './ExplanationVote'
 import { ControlFacts } from './ControlFacts'
 import { HeaderHint, Hint } from './HeaderHint'
 import { PriorityBadge } from './PriorityBadge'
@@ -192,13 +194,27 @@ function controlColumns(open: (row: Row) => void): ColumnDef<Row, unknown>[] {
   ]
 }
 
+/** 👍/👎 on the AI explanations; absent where nobody may vote (a platform admin visiting). */
+export type VoteProps = {
+  pending: boolean
+  onVote: (requestId: string, input: AiFeedbackInput) => void
+}
+
+/** Why a missing answer matters; deterministic on purpose (no AI for Pendientes). */
+const PENDING_HINT =
+  'Mientras falte, SIAM no puede saber si esto cumple: no suma deficiencia ni la descarta, y reduce la información disponible del control.'
+
 function ControlDetail({
   group,
   explanation,
+  maturityUnknown,
+  vote,
   asOrganization,
 }: {
   group: ControlGroup
   explanation?: ExplanationView
+  maturityUnknown?: boolean
+  vote?: VoteProps
   asOrganization?: string
 }) {
   return (
@@ -208,7 +224,19 @@ function ControlDetail({
         scope={group.deficiencies.length ? scopeOf(group, 'deficiencies') : null}
       />
       {explanation && group.deficiencies.length > 0 && (
-        <ControlExplanation explanation={explanation} />
+        <ControlExplanation
+          explanation={explanation}
+          maturityUnknown={maturityUnknown}
+          footer={
+            vote && explanation.request_id ? (
+              <ExplanationVote
+                vote={explanation.my_vote}
+                pending={vote.pending}
+                onVote={input => vote.onVote(explanation.request_id!, input)}
+              />
+            ) : undefined
+          }
+        />
       )}
       {group.deficiencies.length > 0 && (
         <Stack gap="xs">
@@ -219,6 +247,9 @@ function ControlDetail({
       {group.pending.length > 0 && (
         <Stack gap="xs">
           <Text fw={650}>Falta información</Text>
+          <Text size="sm" c="dimmed">
+            {PENDING_HINT}
+          </Text>
           <RiskItemLines items={group.pending} asOrganization={asOrganization} />
         </Stack>
       )}
@@ -240,12 +271,16 @@ export function RiskControls({
   deficiencies,
   pending,
   explanations,
+  maturityUnknown,
+  vote,
   asOrganization,
 }: {
   controls: RiskEvaluationDTO['controls']
   deficiencies: DeficiencyItemDTO[]
   pending: PendingItemDTO[]
   explanations?: Record<string, ExplanationView>
+  maturityUnknown?: boolean
+  vote?: VoteProps
   asOrganization?: string
 }) {
   const [filter, setFilter] = useState<ControlFilter>('deficiencies')
@@ -342,6 +377,8 @@ export function RiskControls({
               key={current.control.control_key}
               group={current}
               explanation={explanations?.[current.control.control_key]}
+              maturityUnknown={maturityUnknown}
+              vote={vote}
               asOrganization={asOrganization}
             />
           </Stack>

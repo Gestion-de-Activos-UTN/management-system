@@ -20,8 +20,9 @@ export const reportsEndpoint: Endpoint = {
   method: 'post',
   handler: async req => {
     let rawBody: unknown
-    try { rawBody = await readBoundedJSON(req, MAX_REPORT_BYTES) }
-    catch (error) {
+    try {
+      rawBody = await readBoundedJSON(req, MAX_REPORT_BYTES)
+    } catch (error) {
       if (error instanceof RequestBodyError) return json({ error: error.message }, error.status)
       throw error
     }

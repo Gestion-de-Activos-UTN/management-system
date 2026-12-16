@@ -370,7 +370,7 @@ Cuerpo: `{ error: <código> }`. `GET /v1/risk/latest` no devuelve `message` ni `
 ### 7.3 `autoRun`, recuperación y tarea diaria
 
 - `autoRun` agenda `risk` cada 15 s (`limit: 10`) y `maintenance` cada minuto (`limit: 5`). Corre dentro del proceso de la aplicación: exige un proceso siempre encendido (el comentario de `payload.config.ts` aclara que no funciona en serverless).
-- `onInit: recoverJobsOnStartup`: al arrancar, pone `processing: false` en los trabajos de las colas `risk` y `maintenance`. Asume que el proceso es el único worker; `SIAM_JOB_RECOVERY_ON_START=0` lo desactiva para workers compartidos.
+- `onInit: recoverJobsOnStartup`: al arrancar, pone `processing: false` en los trabajos de las colas `risk`, `maintenance` y `ai`, salvo con `PAYLOAD_DISABLE_JOBS=1` (un proceso que no ejecuta jobs). Asume que el proceso es el único worker; `SIAM_JOB_RECOVERY_ON_START=0` lo desactiva para workers compartidos.
 - `refresh-risk` (cola `maintenance`, cron `0 45 3 * * *`): encola organización más oficinas activas para cada organización activa. Es la red de seguridad para lo que cambia sin evento: el vencimiento de respuestas (`valid_until`) y los latidos de agentes que dejan de llegar. Esos dos pueden demorar hasta un día en reflejarse en la vista persistida. Acumula fallos por organización y lanza un `AggregateError` al final si hubo alguno.
 
 ### 7.4 Quién encola

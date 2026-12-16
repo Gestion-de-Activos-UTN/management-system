@@ -2,8 +2,8 @@
 
 import { useMemo } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { ActionIcon, Group, Stack, Text, Tooltip } from '@mantine/core'
-import { Info, Pause, Play, SlidersHorizontal } from 'lucide-react'
+import { ActionIcon, Group, Menu, Stack, Text, Tooltip } from '@mantine/core'
+import { Info, Pause, Play, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { DataTable } from '@/components/ui/DataTable'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import {
@@ -13,9 +13,25 @@ import {
   INACTIVE_ORGANIZATION_TONE,
 } from '../ai-status-labels'
 import { errorBreakdown, formatCount, formatUsd } from '../format'
+import type { AiRunUse } from '../schema'
 import type { AiUsageResponse } from '../service'
 
 type Row = AiUsageResponse['organizations'][number]
+
+const RUN_USES: { use: AiRunUse; label: string; today: 'explanation' | 'asset' }[] = [
+  { use: 'explanations', label: 'Explicaciones', today: 'explanation' },
+  { use: 'asset_types', label: 'Tipos de activo', today: 'asset' },
+]
+
+/** Why «Generar ahora» cannot run that use for the organization, or null when it can. */
+function runBlocked(row: Row, today: 'explanation' | 'asset'): string | null {
+  if (!row.is_active) return 'Organización inactiva'
+  if (row.ai.suspended) return 'IA suspendida'
+  const { used, limit } = row.today[today]
+  if (limit === null) return 'Uso apagado'
+  if (used >= limit) return 'Tope de hoy agotado'
+  return null
+}
 
 /** «3 / 30 explicaciones», centered; red at the cap, dimmed when the use is off. */
 const today = (value: { used: number; limit: number | null }, label: string) => (
@@ -36,11 +52,16 @@ export function AiUsageTable({
   isLoading,
   onToggleSuspend,
   onEditLimits,
+  onRun,
+  runningId,
 }: {
   rows: Row[]
   isLoading: boolean
   onToggleSuspend: (row: Row) => void
   onEditLimits: (row: Row) => void
+  onRun: (row: Row, use: AiRunUse) => void
+  /** Organization whose «Generar ahora» is being sent: its menu waits for the answer. */
+  runningId: string | null
 }) {
   const columns = useMemo<ColumnDef<Row, unknown>[]>(
     () => [
@@ -188,6 +209,40 @@ export function AiUsageTable({
                   )}
                 </ActionIcon>
               </Tooltip>
+              <Menu position="bottom-end" withinPortal>
+                <Tooltip label="Generar ahora">
+                  <Menu.Target>
+                    <ActionIcon
+                      variant="light"
+                      size="md"
+                      aria-label={`Generar IA ahora para ${row.original.name}`}
+                      loading={runningId === row.original.id}
+                    >
+                      <Sparkles size={16} strokeWidth={1.5} />
+                    </ActionIcon>
+                  </Menu.Target>
+                </Tooltip>
+                <Menu.Dropdown>
+                  <Menu.Label>Generar ahora, sin esperar</Menu.Label>
+                  {RUN_USES.map(item => {
+                    const blocked = runBlocked(row.original, item.today)
+                    return (
+                      <Menu.Item
+                        key={item.use}
+                        disabled={blocked !== null}
+                        onClick={() => onRun(row.original, item.use)}
+                      >
+                        <Text size="sm">{item.label}</Text>
+                        {blocked && (
+                          <Text size="xs" c="dimmed">
+                            {blocked}
+                          </Text>
+                        )}
+                      </Menu.Item>
+                    )
+                  })}
+                </Menu.Dropdown>
+              </Menu>
               <Tooltip label="Topes diarios">
                 <ActionIcon
                   variant="light"
@@ -203,7 +258,7 @@ export function AiUsageTable({
         },
       },
     ],
-    [onToggleSuspend, onEditLimits]
+    [onToggleSuspend, onEditLimits, onRun, runningId]
   )
   return (
     <DataTable

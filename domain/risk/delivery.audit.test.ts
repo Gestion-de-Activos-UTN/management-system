@@ -41,14 +41,18 @@ it('SEC-36: standalone replacement failure rolls back and does not commit', asyn
   expect(commit).not.toHaveBeenCalled()
   expect(req.transactionID).toBeUndefined()
 })
-it('SEC-57: recovers both queues on startup, with an explicit shared-worker opt-out', async () => {
+it('SEC-57: recovers every queue on startup, except in a shared worker or a process without jobs', async () => {
   const update = vi.fn(async () => ({}))
   const payload = { update } as unknown as Payload
+  vi.stubEnv('PAYLOAD_DISABLE_JOBS', '1')
+  await recoverJobsOnStartup(payload)
+  expect(update).not.toHaveBeenCalled()
+  vi.stubEnv('PAYLOAD_DISABLE_JOBS', '0')
   await recoverJobsOnStartup(payload)
   expect(update).toHaveBeenCalledWith(
     expect.objectContaining({
       where: {
-        and: [{ queue: { in: ['risk', 'maintenance'] } }, { processing: { equals: true } }],
+        and: [{ queue: { in: ['risk', 'maintenance', 'ai'] } }, { processing: { equals: true } }],
       },
       data: { processing: false },
     })

@@ -122,7 +122,9 @@ export function AssetIdentificationModal({
             {suggestionMessage} Revisa la clasificación y completa la información de negocio
             disponible.
           </Text>
-          {suggestion && <AssetTypeSuggestionNote suggestion={suggestion} />}
+          {suggestion && (
+            <AssetTypeSuggestionNote rules={suggestion.heuristic} suggestion={suggestion} />
+          )}
           <Collapse in={authorizationStatus === 'unauthorized'}>
             <Text size="sm" c="orange.8">
               Un dispositivo no autorizado no tiene responsable ni criticidad de negocio asignados.

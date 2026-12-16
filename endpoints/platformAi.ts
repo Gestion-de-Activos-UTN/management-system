@@ -8,13 +8,24 @@ import {
   type AiUseConfig,
 } from '@/domain/ai/config'
 import { AI_DEFAULTS_LOCK, updatePlatformAiDefaults } from '@/domain/ai/ai-defaults'
-import { requestsToday } from '@/domain/ai/ai-requests'
-import { summarizeAiUsage, type UsageTotals } from '@/domain/ai/usage'
+import { activeKeyFailure, latestConclusiveRequests, requestsToday } from '@/domain/ai/ai-requests'
+import { KEY_LEVEL_AI_ERRORS } from '@/domain/ai/openrouter'
+import {
+  dailyAiUsage,
+  summarizeAiUsage,
+  summarizeFeedback,
+  type UsageTotals,
+} from '@/domain/ai/usage'
+import { measureAssetAccuracy } from '@/domain/ai/asset-accuracy'
 import { adminErrorResponse, organizationAdminLock } from '@/domain/organizations/admin-actions'
-import { updateOrganizationAi } from '@/domain/organizations/organization-ai'
+import {
+  requestOrganizationAiRun,
+  updateOrganizationAi,
+} from '@/domain/organizations/organization-ai'
 import { withTransaction } from '@/domain/with-transaction'
 import { relationId } from '@/lib/relationId'
 import {
+  AiRunSchema,
   AiUsageQuerySchema,
   OrganizationAiUpdateSchema,
   PlatformAiDefaultsSchema,
@@ -41,9 +52,10 @@ const aiUsageEndpoint: Endpoint = {
     if (!query.success) return json({ error: 'invalid_query', issues: query.error.issues }, 400)
 
     const now = new Date()
-    const since = new Date(now.getTime() - query.data.days * DAY_MS).toISOString()
+    // From 00:00 UTC of the first day: the totals and the daily series cover the same calendar days.
+    const since = `${new Date(now.getTime() - (query.data.days - 1) * DAY_MS).toISOString().slice(0, 10)}T00:00:00.000Z`
     const config = aiConfig()
-    const [defaults, rows, organizations, subscriptions] = await Promise.all([
+    const [defaults, rows, organizations, subscriptions, feedback, accuracy] = await Promise.all([
       platformAiDefaults(req.payload),
       req.payload.find({
         collection: 'ai-requests',
@@ -59,6 +71,7 @@ const aiUsageEndpoint: Endpoint = {
           tokens_in: true,
           tokens_out: true,
           cost: true,
+          createdAt: true,
         },
         req,
       }),
@@ -78,6 +91,17 @@ const aiUsageEndpoint: Endpoint = {
         select: { organization: true, ai: true },
         req,
       }),
+      req.payload.find({
+        collection: 'ai-feedback',
+        overrideAccess: true,
+        depth: 0,
+        pagination: false,
+        where: { updatedAt: { greater_than_equal: since } },
+        select: { vote: true, reason: true },
+        req,
+      }),
+      // Not tied to the period: it measures against every type confirmed so far.
+      measureAssetAccuracy(req.payload, req),
     ])
     const { total, byOrganization } = summarizeAiUsage(rows.docs)
     const settingsOf = new Map(
@@ -129,6 +153,9 @@ const aiUsageEndpoint: Endpoint = {
       },
       defaults,
       total,
+      daily: dailyAiUsage(rows.docs, query.data.days, now),
+      feedback: summarizeFeedback(feedback.docs),
+      accuracy,
       organizations: items,
     })
   },
@@ -192,6 +219,62 @@ const organizationAiEndpoint: Endpoint = {
   },
 }
 
+/**
+ * Key or model failure still standing (a later answer clears it), for the sidebar dot and the page
+ * alert, plus how many there were in 24 h. Only the local database: it never calls OpenRouter, so it
+ * adds no latency to navigation.
+ */
+const aiHealthEndpoint: Endpoint = {
+  path: '/v1/platform-admin/ai/health',
+  method: 'get',
+  handler: async req => {
+    const ctx = await requirePlatformAdmin(req)
+    if (ctx instanceof Response) return ctx
+    const since = new Date(Date.now() - DAY_MS).toISOString()
+    const [failures, latest] = await Promise.all([
+      req.payload.count({
+        collection: 'ai-requests',
+        overrideAccess: true,
+        where: {
+          createdAt: { greater_than_equal: since },
+          error_code: { in: [...KEY_LEVEL_AI_ERRORS] },
+        },
+        req,
+      }),
+      latestConclusiveRequests(req.payload, since),
+    ])
+    const active = activeKeyFailure(latest)
+    return json({
+      key_failures_24h: failures.totalDocs,
+      active_key_failure: active ? { error_code: active.error_code, at: active.createdAt } : null,
+    })
+  },
+}
+
+// «Generar ahora»: queues a forced run of one AI job for one organization (docs/ai-layer.md §9).
+const organizationAiRunEndpoint: Endpoint = {
+  path: '/v1/platform-admin/organizations/:id/ai/run',
+  method: 'post',
+  handler: async req => {
+    try {
+      const ctx = await requirePlatformAdmin(req)
+      if (ctx instanceof Response) return ctx
+      const parsed = AiRunSchema.safeParse(await req.json!().catch(() => ({})))
+      if (!parsed.success) return json({ error: 'invalid_run', issues: parsed.error.issues }, 400)
+      const id = String(req.routeParams?.id ?? '')
+      const result = await withTransaction(
+        req.payload,
+        req,
+        txReq => requestOrganizationAiRun(txReq, ctx, id, parsed.data.use),
+        { lockKey: organizationAdminLock(id) }
+      )
+      return json(result, 202)
+    } catch (error) {
+      return adminErrorResponse(error)
+    }
+  },
+}
+
 const platformAiDefaultsEndpoint: Endpoint = {
   path: '/v1/platform-admin/ai/defaults',
   method: 'post',
@@ -220,4 +303,6 @@ export const platformAiEndpoints: Endpoint[] = [
   aiUsageEndpoint,
   aiKeyEndpoint,
   organizationAiEndpoint,
+  organizationAiRunEndpoint,
+  aiHealthEndpoint,
 ]

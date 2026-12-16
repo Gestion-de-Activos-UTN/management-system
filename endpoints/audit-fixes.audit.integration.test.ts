@@ -481,7 +481,10 @@ it('SEC-57: startup releases maintenance, and the runner completes the recovered
     overrideAccess: true,
     data: { processing: true },
   })
+  // The process under test is the worker: with jobs disabled, startup recovers nothing.
+  vi.stubEnv('PAYLOAD_DISABLE_JOBS', '0')
   await config.onInit!(payload)
+  vi.unstubAllEnvs()
   expect(
     (await payload.findByID({ collection: 'payload-jobs', id: job.id, overrideAccess: true }))
       .processing
@@ -505,7 +508,8 @@ it('SEC-57: a freshly started application process recovers persisted maintenance
     overrideAccess: true,
     data: { processing: true },
   })
-  // No worker is active in this harness. The child runs the application's real startup hook.
+  // No worker is active in this harness. The child runs the application's real startup hook as the
+  // worker does: with jobs disabled it would recover nothing (autoRun is emptied below).
   await promisify(execFile)(
     process.execPath,
     [
@@ -524,7 +528,7 @@ it('SEC-57: a freshly started application process recovers persisted maintenance
     process.exit(0);
   `,
     ],
-    { cwd: process.cwd(), env: { ...process.env, PAYLOAD_DISABLE_JOBS: '1' }, timeout: 20000 }
+    { cwd: process.cwd(), env: { ...process.env, PAYLOAD_DISABLE_JOBS: '0' }, timeout: 20000 }
   )
   expect(
     (await payload.findByID({ collection: 'payload-jobs', id: job.id, overrideAccess: true }))

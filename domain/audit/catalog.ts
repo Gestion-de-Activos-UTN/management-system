@@ -36,6 +36,7 @@ export const AUDIT_CATEGORIES = {
   ai_processing: 'Envíos a IA',
   ai_configuration: 'Configuración de IA',
   maintenance: 'Mantenimiento y conservación',
+  ai_feedback: 'Valoraciones de IA',
 } as const
 
 export type AuditCategoryCode = keyof typeof AUDIT_CATEGORIES
@@ -89,6 +90,7 @@ export const AUDIT_CATEGORY_SECTION = {
   ai_processing: 'ai',
   ai_configuration: 'ai',
   maintenance: 'system',
+  ai_feedback: 'ai',
 } as const satisfies Record<AuditCategoryCode, AuditSectionCode>
 
 // Resultado de la acción misma, no el veredicto del dominio (documento 02 §2). Decisión de Tani
@@ -427,7 +429,19 @@ export const AUDIT_ACTIONS = [
     'Topes diarios de IA por defecto modificados',
     'platform_setting'
   ),
+  action(
+    'ai.run_requested',
+    'ai_configuration',
+    'Generación de IA solicitada desde la plataforma',
+    'organization'
+  ),
   action('ai.explanation_generated', 'ai_processing', 'Explicación generada por IA', 'ai_request'),
+  action(
+    'ai.explanation_feedback',
+    'ai_feedback',
+    'Valoración de una explicación de IA',
+    'ai_request'
+  ),
   action(
     'ai.asset_type_suggested',
     'ai_processing',

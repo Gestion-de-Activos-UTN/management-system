@@ -2,7 +2,13 @@ import type { Payload } from 'payload'
 import type { AiRequest } from '@/app/types/payload-types'
 import { addAuditEvent } from '@/domain/audit/builder'
 import { withTransaction } from '@/domain/with-transaction'
-import { AiError, KEY_LEVEL_AI_ERRORS, TRANSIENT_AI_ERRORS, type AiUsage } from './openrouter'
+import {
+  AI_ERROR_KINDS,
+  AiError,
+  KEY_LEVEL_AI_ERRORS,
+  TRANSIENT_AI_ERRORS,
+  type AiUsage,
+} from './openrouter'
 
 // Shared persistence of the LLM layer: every request that reached OpenRouter is one ai-requests
 // row plus one ai_processing AuditLog event, in the same transaction ("no audit, no change").
@@ -50,6 +56,53 @@ export function stopsRun(payload: Payload, job: string, result: unknown): result
   if (!(result instanceof AiError) || !KEY_LEVEL_AI_ERRORS.has(result.kind)) return false
   payload.logger.error({ job, error_code: result.kind }, `[ai] ${job} detenido: ${result.kind}`)
   return true
+}
+
+type HealthRow = Pick<AiRequest, 'kind' | 'error_code' | 'createdAt'>
+
+/** Errors that tell whether the key and the model work; a timeout or a 429 says nothing. */
+const CONCLUSIVE_AI_ERRORS = AI_ERROR_KINDS.filter(
+  kind => KEY_LEVEL_AI_ERRORS.has(kind) || !TRANSIENT_AI_ERRORS.has(kind)
+)
+
+/**
+ * Pure: the key or model failure still standing, from the latest conclusive row of each use. The
+ * key is shared, so any later answer of any use clears `account`; each use has its own model, so
+ * only its own later answer clears `no_compliant_provider`.
+ */
+export function activeKeyFailure<T extends HealthRow>(latestPerKind: readonly T[]): T | null {
+  const answered = (row: HealthRow) => !row.error_code || !KEY_LEVEL_AI_ERRORS.has(row.error_code)
+  const at = (row: HealthRow) => new Date(row.createdAt).getTime()
+  const lastAnswer = Math.max(0, ...latestPerKind.filter(answered).map(at))
+  const standing = latestPerKind.filter(
+    row => !answered(row) && (row.error_code !== 'account' || at(row) > lastAnswer)
+  )
+  return standing.sort((a, b) => at(b) - at(a))[0] ?? null
+}
+
+/** Latest conclusive row of each use since a date: the input of activeKeyFailure. */
+export async function latestConclusiveRequests(payload: Payload, since: string) {
+  const kinds: AiRequestKind[] = ['control_explanation', 'asset_type']
+  const found = await Promise.all(
+    kinds.map(kind =>
+      payload.find({
+        collection: 'ai-requests',
+        overrideAccess: true,
+        depth: 0,
+        limit: 1,
+        pagination: false,
+        sort: '-createdAt',
+        select: { kind: true, error_code: true, createdAt: true },
+        where: {
+          kind: { equals: kind },
+          createdAt: { greater_than_equal: since },
+          // Generated rows have a NULL error_code: they need their own branch.
+          or: [{ outcome: { equals: 'generated' } }, { error_code: { in: CONCLUSIVE_AI_ERRORS } }],
+        },
+      })
+    )
+  )
+  return found.flatMap(result => result.docs)
 }
 
 /** A content failure blocks its fingerprint for 24 h, an account one 1 h; transient ones never. */
@@ -134,3 +187,9 @@ export async function recordAiRequest(payload: Payload, input: RecordInput): Pro
     return row
   })
 }
+
+/** Job input of a forced run («Generar ahora»): one organization, skipping waits and blocks. */
+export const aiRunDeps = (input: { organization_id?: string | null; force?: boolean | null }) =>
+  input.organization_id
+    ? { organizationIds: [input.organization_id], force: input.force === true }
+    : {}

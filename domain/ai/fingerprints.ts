@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { auditCanonicalJson } from '@/domain/audit/canonical'
 import { byCodePoint } from '@/domain/risk/answer-evidence'
-import type { Criticality } from '@/domain/risk/constants'
 import { CONTROL_IMPORTANCE } from '@/domain/risk/deficiency-index'
 import {
   PRIORITY_RANK,
@@ -11,7 +10,6 @@ import {
   type Reason,
 } from '@/domain/risk/priority'
 import { byControlKey } from '@/domain/risk/risk-lists'
-import type { MaturityLevel } from '@/domain/organizations/maturity'
 
 // Fingerprints of the LLM layer (documentation/planes/capa-llm §1.2 and §2.3). Each one hashes
 // exactly what is sent to the model, built by the same function that builds the prompt data:
@@ -31,35 +29,53 @@ export interface Versions {
 /** What the explanation reads from a stored contribution. */
 export interface ContributionRow {
   control_key: string
-  asset_type: string | null
-  criticality: Criticality
   reasons: unknown
 }
 
 export interface ReasonFact {
   reason_code: string
   class: Reason['class']
+  /** Never sent to the model: it only decides which motives are required and which fit. */
   priority: Reason['priority']
   question_key: string | null
   option_key: string | null
   check_key: string | null
   service_key: string | null
-  adjustments: string[]
   /** Question this one follows from (force_zero), without the subject prefix of the key. */
   consequence_of: string | null
 }
 
+/**
+ * One explanation per organization is shown in every office that shares its motives, so nothing here
+ * may depend on which assets have them: no type, criticality or priority adjustments.
+ */
 export interface ControlContext {
   control_key: string
   reasons: ReasonFact[]
-  /** Distinct type × criticality of the affected assets; never their identity or count. */
-  affected: Array<{ asset_type: string; criticality: Criticality }>
 }
 
-const deficiencyReasons = (row: ContributionRow) =>
+/**
+ * The same motive across assets and offices, whatever its priority: the explanation
+ * of one motive is tied to this, so an office view can keep only its own motives.
+ */
+export const reasonIdentity = (
+  reason: Pick<
+    ReasonFact,
+    'reason_code' | 'question_key' | 'option_key' | 'check_key' | 'service_key'
+  >
+) =>
+  [
+    reason.reason_code,
+    reason.question_key ?? '',
+    reason.option_key ?? '',
+    reason.check_key ?? '',
+    reason.service_key ?? '',
+  ].join('|')
+
+export const deficiencyReasons = (row: Pick<ContributionRow, 'reasons'>) =>
   ((row.reasons ?? []) as Reason[]).filter(reason => reason.list === 'deficiency')
 
-function fact(reason: Reason): ReasonFact {
+export function reasonFact(reason: Reason): ReasonFact {
   const answer = reason.source.kind === 'answer' ? reason.source : null
   const check = reason.source.kind === 'check' ? reason.source : null
   return {
@@ -70,7 +86,6 @@ function fact(reason: Reason): ReasonFact {
     option_key: answer?.option_key ?? null,
     check_key: check?.check_key ?? null,
     service_key: check?.service_key ?? null,
-    adjustments: [...reason.adjustments].sort(byCodePoint),
     consequence_of: reason.subordinate_to ? reason.subordinate_to.split('|').pop()! : null,
   }
 }
@@ -103,30 +118,22 @@ export function controlContext(
   controlKey: string
 ): ControlContext {
   const reasons = new Map<string, ReasonFact>()
-  const affected = new Map<string, { asset_type: string; criticality: Criticality }>()
   for (const row of rows) {
     if (row.control_key !== controlKey) continue
-    const found = deficiencyReasons(row)
-    if (!found.length) continue
-    for (const reason of found) {
-      const item = fact(reason)
+    for (const reason of deficiencyReasons(row)) {
+      const item = reasonFact(reason)
       reasons.set(auditCanonicalJson(item), item)
     }
-    const group = { asset_type: row.asset_type ?? 'unknown', criticality: row.criticality }
-    affected.set(`${group.asset_type}|${group.criticality}`, group)
   }
-  const sorted = <T>(map: Map<string, T>) =>
-    [...map.entries()].sort(([a], [b]) => byCodePoint(a, b)).map(([, value]) => value)
-  return { control_key: controlKey, reasons: sorted(reasons), affected: sorted(affected) }
+  return {
+    control_key: controlKey,
+    reasons: [...reasons].sort(([a], [b]) => byCodePoint(a, b)).map(([, value]) => value),
+  }
 }
 
-export function controlFingerprint(
-  context: ControlContext,
-  maturity: MaturityLevel | null,
-  versions: Versions
-): string {
-  return hashOf({ context, maturity, versions })
-}
+/** `material` is what the prompt sends (explain-control.ts::explanationMaterial), nothing more. */
+export const controlFingerprint = (material: unknown, versions: Versions): string =>
+  hashOf({ material, versions })
 
 // ---------------------------------------------------------------- technical (per asset)
 

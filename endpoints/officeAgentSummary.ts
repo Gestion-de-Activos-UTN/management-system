@@ -29,7 +29,8 @@ export interface DetailedOfficeAgentSummary {
   }>
 }
 
-export type OfficeAgentSummary = DetailedOfficeAgentSummary | { office_id: string; scanner_status: OfficeScannerStatus }
+export type OfficeAgentSummary =
+  DetailedOfficeAgentSummary | { office_id: string; scanner_status: OfficeScannerStatus }
 
 export interface AgentQuotaSummary {
   limit: number
@@ -58,7 +59,8 @@ export const officeAgentSummaryEndpoint: Endpoint = {
   handler: async req => {
     const ctx = await getTenantContext(req)
     if (!ctx || !ctx.isActive) return json({ error: 'unauthenticated' }, 401)
-    if (!canDo(ctx.role, 'offices', 'read', ctx.organizationId)) return json({ error: 'forbidden' }, 403)
+    if (!canDo(ctx.role, 'offices', 'read', ctx.organizationId))
+      return json({ error: 'forbidden' }, 403)
     if (!ctx.organizationId) return json({ docs: [], quota: null })
 
     const offices = await req.payload.find({
@@ -116,7 +118,13 @@ export const officeAgentSummaryEndpoint: Endpoint = {
     }
 
     if (!canDo(ctx.role, 'agents', 'read', ctx.organizationId))
-      return json({ docs: [...summary.values()].map(row => ({ office_id: row.office_id, scanner_status: getOfficeScannerStatus(row) })), quota: null })
+      return json({
+        docs: [...summary.values()].map(row => ({
+          office_id: row.office_id,
+          scanner_status: getOfficeScannerStatus(row),
+        })),
+        quota: null,
+      })
     let quota
     try {
       quota = await getAgentQuota(req.payload, ctx.organizationId, req)

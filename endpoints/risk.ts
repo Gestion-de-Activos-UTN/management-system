@@ -7,13 +7,15 @@ import { indexVisible } from '@/domain/risk/deficiency-index'
 import type { AssetIndex } from '@/domain/risk/evaluation-from-pairs'
 import { buildRiskLists, type ListRow, type SubjectRef } from '@/domain/risk/risk-lists'
 import {
+  explanationViews,
+  latestOrganizationContributions,
   loadExplanations,
   organizationMaturity,
-  type ExplanationView,
 } from '@/domain/ai/explanations'
 import type { ContributionRow } from '@/domain/ai/fingerprints'
-import { getTenantContext } from '@/access/tenant/resolveTenantContext'
+import { getTenantContext, type TenantContext } from '@/access/tenant/resolveTenantContext'
 import { canDo } from '@/access/rbac/permissions'
+import { relationId } from '@/lib/relationId'
 import { officeQueryError } from '@/access/tenant/officeQueryError'
 import { riskRecalculationStatus } from '@/domain/risk/recalculation-status'
 import type {
@@ -272,8 +274,8 @@ export const latestRiskEvaluationEndpoint: Endpoint = {
       })
       if (!assigned) return json({ error: 'risk_unavailable' }, 503)
       const { evaluation, contributions, recalculation } = assigned
-      return json(
-        await listResponse({
+      return json({
+        ...(await listResponse({
           req,
           organizationId: ctx.organizationId,
           scope: 'assigned_offices',
@@ -281,8 +283,9 @@ export const latestRiskEvaluationEndpoint: Endpoint = {
           evaluation,
           rows: contributions,
           officeScope: new Set(ctx.officeIds),
-        })
-      )
+        })),
+        ...(await controlExplanations(req, ctx.organizationId, contributions, null, ctx)),
+      })
     }
 
     const where: Where = {
@@ -340,34 +343,67 @@ export const latestRiskEvaluationEndpoint: Endpoint = {
       // An office evaluation only ever names its own office.
       officeScope: officeId ? new Set([officeId]) : undefined,
     })
-    // AI explanations are organization-wide: never in an office scope (they could describe other
-    // offices) nor on a historical evaluation (the fingerprint describes the latest one).
-    if (officeId || evaluationId) return json(response)
+    // Never on a historical evaluation: the fingerprint describes the latest one.
+    if (evaluationId) return json(response)
     return json({
       ...response,
-      explanations: await controlExplanations(req, ctx.organizationId, rows),
+      ...(await controlExplanations(req, ctx.organizationId, rows, officeId ? null : rows, ctx)),
     })
   },
 }
 
+/**
+ * The organization's explanations, cut to what the scope's own deficiencies have (explanationViews):
+ * an office or the assigned offices never receive text about other offices.
+ */
 async function controlExplanations(
   req: PayloadRequest,
   organizationId: string,
-  rows: readonly ListRow[]
-): Promise<Record<string, ExplanationView>> {
-  // The AI is optional: a failure here leaves the deterministic text, never a broken page.
-  return organizationMaturity(req.payload, organizationId)
-    .then(maturity =>
-      loadExplanations(
-        req.payload,
-        { organizationId, rows: rows as unknown as ContributionRow[], maturity },
-        new Date()
-      )
+  scopeRows: readonly ListRow[],
+  /** The latest organization rows when the scope is the organization; null loads them. */
+  organizationRows: readonly ListRow[] | null,
+  ctx: Pick<TenantContext, 'userId' | 'isPlatformAdmin'>
+): Promise<Pick<LatestRiskResponse, 'explanations' | 'maturity_unknown'>> {
+  try {
+    const rows =
+      organizationRows ??
+      ((await latestOrganizationContributions(req.payload, organizationId))?.rows as
+        readonly ListRow[] | undefined)
+    if (!rows) return {}
+    const maturity = await organizationMaturity(req.payload, organizationId)
+    const states = await loadExplanations(
+      req.payload,
+      { organizationId, rows: rows as unknown as ContributionRow[], maturity },
+      new Date()
     )
-    .catch((error: unknown) => {
-      req.payload.logger.error({ err: error }, 'AI explanation state unavailable')
-      return {}
+    const explanations = explanationViews(states, scopeRows as unknown as ContributionRow[], {
+      partialScope: organizationRows === null,
     })
+    // The person's own vote on each shown explanation; platform admins never vote.
+    const requestIds = Object.values(explanations).flatMap(view =>
+      view.request_id ? [view.request_id] : []
+    )
+    if (!ctx.isPlatformAdmin && requestIds.length) {
+      const votes = await req.payload.find({
+        collection: 'ai-feedback',
+        overrideAccess: true,
+        depth: 0,
+        pagination: false,
+        select: { ai_request: true, vote: true, reason: true },
+        where: { user: { equals: ctx.userId }, ai_request: { in: requestIds } },
+      })
+      const byRequest = new Map(votes.docs.map(doc => [relationId(doc.ai_request), doc]))
+      for (const view of Object.values(explanations)) {
+        const vote = view.request_id ? byRequest.get(view.request_id) : undefined
+        if (vote) view.my_vote = { vote: vote.vote, reason: vote.reason ?? null }
+      }
+    }
+    return { explanations, maturity_unknown: maturity === null }
+  } catch (error) {
+    // The AI is optional: a failure here leaves the deterministic text, never a broken page.
+    req.payload.logger.error({ err: error }, 'AI explanation state unavailable')
+    return {}
+  }
 }
 
 export default latestRiskEvaluationEndpoint

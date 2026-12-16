@@ -2,13 +2,14 @@
 
 import { Suspense, useEffect } from 'react'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
-import { ActionIcon, Badge, Center, Group, Loader } from '@mantine/core'
+import { ActionIcon, Badge, Center, Group, Loader, Tooltip } from '@mantine/core'
 import { BellRing, Building2, LayoutDashboard, X, Bot } from 'lucide-react'
 import { DashboardShell } from '@/components/layout/DashboardShell'
 import { SidebarProfile } from '@/components/layout/SidebarProfile'
 import type { SidebarItem } from '@/components/layout/Sidebar'
 import { useSession } from '@/lib/use-session'
 import { useTenantContext } from '@/modules/auth/hooks/use-tenant-context'
+import { useAiHealth } from '@/modules/platform-ai/hooks/use-platform-ai'
 
 // ponytail/debt: this gate is client-side only — Loader while useSession()/useTenantContext()
 // resolve, then redirect. The JWT lives in localStorage (never a cookie, per the
@@ -27,6 +28,9 @@ function AdminProtectedLayoutInner({ children }: { children: React.ReactNode }) 
   const searchParams = useSearchParams()
   const asOrganization = searchParams.get('asOrganization')
   const tenantContext = useTenantContext(asOrganization ?? undefined)
+  // Platform-only endpoint: never while visiting an organization.
+  const isPlatformAdmin = session?.collection === 'admins'
+  const aiHealth = useAiHealth(isPlatformAdmin && !asOrganization)
 
   useEffect(() => {
     if (session === undefined) return // still resolving — see lib/use-session.ts
@@ -66,6 +70,13 @@ function AdminProtectedLayoutInner({ children }: { children: React.ReactNode }) 
       label: 'Inteligencia artificial',
       href: `/artificial-intelligence${suffix}`,
       icon: <Bot size={18} strokeWidth={1.5} />,
+      badge: aiHealth.data?.active_key_failure ? (
+        <Tooltip label="La key o el modelo de IA están fallando">
+          <Badge color="red" size="sm" circle aria-label="La IA tiene fallas">
+            !
+          </Badge>
+        </Tooltip>
+      ) : undefined,
     },
     {
       label: 'Mensajes',

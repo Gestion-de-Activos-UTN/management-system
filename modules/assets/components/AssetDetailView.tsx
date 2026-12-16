@@ -10,6 +10,7 @@ import {
   Box,
   Button,
   Card,
+  Collapse,
   Divider,
   Group,
   List,
@@ -24,6 +25,7 @@ import {
   TextInput,
   ThemeIcon,
   Tooltip,
+  UnstyledButton,
 } from '@mantine/core'
 import { InventoryIncidentsPanel } from './InventoryIncidentsPanel'
 import { BackButton } from '@/components/ui/BackButton'
@@ -44,7 +46,17 @@ import { useUpdateAsset } from '../hooks/use-update-asset'
 import { useUnidentifyAsset } from '../hooks/use-unidentify-asset'
 import { useMarkAssetViewed } from '../hooks/use-mark-asset-viewed'
 import { useMarkAssetChangesViewed } from '../hooks/use-mark-asset-changes-viewed'
-import { BadgeCheck, Briefcase, Fingerprint, Lock, Network, ScanSearch, Undo2 } from 'lucide-react'
+import {
+  BadgeCheck,
+  Briefcase,
+  ChevronDown,
+  ChevronRight,
+  Fingerprint,
+  Lock,
+  Network,
+  ScanSearch,
+  Undo2,
+} from 'lucide-react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { IdentificationBadge } from './IdentificationBadge'
 import { AssetIdentificationModal } from './AssetIdentificationModal'
@@ -52,7 +64,6 @@ import { AssetSecurityReviewCard } from '@/modules/assessments/components/AssetS
 import { CreateRelatedTaskButton } from '@/modules/tasks/components/CreateRelatedTaskButton'
 import {
   DEVICE_CATEGORY_HELP,
-  DEVICE_CATEGORY_LABEL,
   GENERIC_IDENTIFICATION_HELP,
   inferDeviceCategory,
 } from '../inferDeviceCategory'
@@ -60,58 +71,107 @@ import { StatusBadge } from '@/components/ui/StatusBadge'
 import { useAssetTypeSuggestion } from '../hooks/use-asset-type-suggestion'
 import { AssetTypeSuggestionNote } from './AssetTypeSuggestionNote'
 import {
+  evidenceSignalParts,
+  ruleSignalParts,
+  type SignalParts,
+} from '../asset-type-suggestion-labels'
+import {
   AssessmentExclusionFields,
   AssessmentScopeHint,
 } from '@/modules/assessments/components/AssessmentExclusionFields'
 
 // Tentativa siempre, nunca se escribe a ningún campo — solo orienta al usuario en qué mirar para
 // confirmar el tipo real de dispositivo. IP-only/IP+vendor es el caso común de un scan real (doc
-// 05 "qué no asumir"), así que sin señal clara mostramos ayuda genérica en vez de nada.
+// 05 "qué no asumir"), así que sin señal clara mostramos los pasos generales en vez de nada.
+function EvidenceList({ title, items }: { title: string; items: SignalParts[] }) {
+  if (items.length === 0) return null
+  return (
+    <Stack gap={4}>
+      <Text size="xs" fw={600} c="dimmed" tt="uppercase">
+        {title}
+      </Text>
+      {items.map((item, index) => (
+        <Group key={`${item.label}-${index}`} gap="sm" wrap="nowrap" align="baseline">
+          <Text size="sm" style={{ flexShrink: 0 }}>
+            {item.label}
+          </Text>
+          {item.value && (
+            <TechnicalText size="sm" c="dimmed" truncate>
+              {item.value}
+            </TechnicalText>
+          )}
+        </Group>
+      ))}
+    </Stack>
+  )
+}
+
 function IdentificationHelpCard({ asset }: { asset: Asset }) {
+  const [evidenceOpen, setEvidenceOpen] = useState(false)
   const inference = inferDeviceCategory(asset)
   const suggestion = useAssetTypeSuggestion(String(asset.id)).data
-  const origin = suggestion && <AssetTypeSuggestionNote suggestion={suggestion} />
+  const ruleItems = inference.tier === 'unknown' ? [] : inference.signals.map(ruleSignalParts)
+  const aiItems = suggestion?.ai?.signals.map(evidenceSignalParts) ?? []
+  const evidenceCount = ruleItems.length + aiItems.length
 
-  if (inference.tier === 'unknown' || !inference.category) {
-    return (
-      <Card withBorder padding="lg">
-        <Stack gap="sm">
-          <Text fw={600}>Ayuda para la identificación</Text>
-          {origin}
-          <Text size="sm" c="dimmed">
-            No hay suficientes datos técnicos para inferir un tipo de dispositivo. Pasos generales
-            para identificarlo manualmente:
+  // Type-specific steps only when the sources agree; on disagreement or no type, the general ones.
+  const helpType =
+    suggestion?.origin === 'disagree'
+      ? null
+      : inference.tier !== 'unknown' && inference.category
+        ? inference.category
+        : (suggestion?.ai?.type ?? null)
+  const steps =
+    (helpType && (DEVICE_CATEGORY_HELP as Record<string, string[]>)[helpType]) ||
+    GENERIC_IDENTIFICATION_HELP
+
+  return (
+    <Card withBorder padding="lg">
+      <Stack gap="md">
+        <Text fw={600}>Identificación sugerida</Text>
+        <AssetTypeSuggestionNote
+          rules={{ type: inference.category, tier: inference.tier }}
+          suggestion={suggestion}
+        />
+        {evidenceCount > 0 && (
+          <Stack gap="xs">
+            <UnstyledButton
+              onClick={() => setEvidenceOpen(open => !open)}
+              aria-expanded={evidenceOpen}
+            >
+              <Group gap={6}>
+                {evidenceOpen ? (
+                  <ChevronDown size={16} strokeWidth={1.5} />
+                ) : (
+                  <ChevronRight size={16} strokeWidth={1.5} />
+                )}
+                <Text size="sm" fw={500}>
+                  Evidencia observada ({evidenceCount})
+                </Text>
+              </Group>
+            </UnstyledButton>
+            <Collapse in={evidenceOpen}>
+              <Stack gap="sm" pl="lg">
+                <EvidenceList title="Reglas del escaneo" items={ruleItems} />
+                <EvidenceList title="IA" items={aiItems} />
+              </Stack>
+            </Collapse>
+          </Stack>
+        )}
+        <Stack gap={6}>
+          <Text size="sm" fw={500}>
+            Cómo confirmarlo
           </Text>
-          <List size="sm" spacing={4}>
-            {GENERIC_IDENTIFICATION_HELP.map(step => (
+          <List type="ordered" size="sm" spacing={4}>
+            {steps.map(step => (
               <List.Item key={step}>{step}</List.Item>
             ))}
           </List>
         </Stack>
-      </Card>
-    )
-  }
-
-  const { category, tier, signals } = inference
-  return (
-    <Card withBorder padding="lg">
-      <Stack gap="sm">
-        <Group gap="xs">
-          <Text fw={600}>Ayuda para la identificación</Text>
-          <Badge variant="filled" color={tier === 'likely' ? 'pine' : 'gray'}>
-            {tier === 'likely' ? 'Probable' : 'Posible'}: {DEVICE_CATEGORY_LABEL[category]}
-          </Badge>
-        </Group>
-        {origin}
         <Text size="xs" c="dimmed">
-          Basado en {signals.join(', ')} — una estimación, no un hecho. Verifícala con los pasos
-          siguientes.
+          Estimaciones automáticas a partir del escaneo, no un dato confirmado. La IA puede
+          equivocarse.
         </Text>
-        <List size="sm" spacing={4}>
-          {DEVICE_CATEGORY_HELP[category].map(step => (
-            <List.Item key={step}>{step}</List.Item>
-          ))}
-        </List>
       </Stack>
     </Card>
   )

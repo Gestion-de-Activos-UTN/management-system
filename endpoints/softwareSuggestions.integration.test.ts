@@ -152,9 +152,7 @@ test('sugerencias: nunca devuelve valores de otra organización', async () => {
     ]),
   ])
 
-  const response = await softwareSuggestionsEndpoint.handler(
-    request(payload, String(acme.user.id))
-  )
+  const response = await softwareSuggestionsEndpoint.handler(request(payload, String(acme.user.id)))
   const body = (await (response as Response).json()) as { vendors: string[]; products: string[] }
 
   assert.ok(!body.vendors.includes('Kaspersky'))

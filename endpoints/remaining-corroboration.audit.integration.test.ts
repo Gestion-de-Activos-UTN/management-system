@@ -634,7 +634,10 @@ it('SEC-57 regression: real worker killed inside handler leaves processing=true 
     (await payload.findByID({ collection: 'payload-jobs', id: job.id, overrideAccess: true }))
       .processing
   ).toBe(true)
+  // The process under test is the worker: with jobs disabled, startup recovers nothing.
+  vi.stubEnv('PAYLOAD_DISABLE_JOBS', '0')
   await payload.config.onInit!(payload)
+  vi.unstubAllEnvs()
   expect(
     (await payload.findByID({ collection: 'payload-jobs', id: job.id, overrideAccess: true }))
       .processing
@@ -1454,7 +1457,9 @@ it('FOLLOWUP: compact enriched seed covers reassignment, automatic cancellation 
   )!
   expect(upsNetwork.status).toBe('not_evaluable')
   const telnet = (
-    upsNetwork.evidence as { findings: Array<{ service_key: string; previous?: { date: string; date_kind: string } }> }
+    upsNetwork.evidence as {
+      findings: Array<{ service_key: string; previous?: { date: string; date_kind: string } }>
+    }
   ).findings.find(finding => finding.service_key === 'tcp:23')!
   expect(telnet.previous).toMatchObject({ date_kind: 'observation' })
   expect(Date.parse(telnet.previous!.date)).toBe(Date.parse(String(firstScan.scan_end)))

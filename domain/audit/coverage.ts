@@ -615,7 +615,7 @@ export const AUDIT_MARKERS: readonly MarkerEntry[] = [
   {
     id: 'A074',
     file: 'domain/risk/recover-jobs.ts',
-    text: 'this action must emit an AuditLogs entry (recovery of abandoned risk/maintenance jobs)',
+    text: 'this action must emit an AuditLogs entry (recovery of abandoned risk/maintenance/ai jobs)',
     status: 'pending',
     actions: ['jobs.recover'],
     phase: 'F8',
@@ -1059,8 +1059,18 @@ export const AUDIT_ITEMS: readonly ItemEntry[] = [
       'organization.ai_resume',
       'organization.ai_limits_change',
       'ai.default_limits_change',
+      'ai.run_requested',
     ],
     phase: '—',
-    note: 'Suspender exige motivo y lo guarda en el payload. Cambiar topes (de una organización o los por defecto de la plataforma, en la cadena platform) registra antes y después de cada uno. Un pedido sin cambios reales no escribe nada.',
+    note: 'Suspender exige motivo y lo guarda en el payload. Cambiar topes (de una organización o los por defecto de la plataforma, en la cadena platform) registra antes y después de cada uno. Un pedido sin cambios reales no escribe nada. «Generar ahora» (requestOrganizationAiRun) registra el uso pedido en la misma transacción que encola el job.',
+  },
+  {
+    id: 'N20',
+    title: 'Valoración (👍/👎) de una explicación de IA en el detalle del control',
+    status: 'implemented',
+    implementedIn: 'domain/ai/ai-feedback.ts',
+    actions: ['ai.explanation_feedback'],
+    phase: '—',
+    note: 'Un evento por voto nuevo o cambiado, con el voto anterior y el nuevo (y el motivo de lista cerrada del 👎). Repetir el mismo voto no escribe nada. Nunca texto libre.',
   },
 ]

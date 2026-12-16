@@ -71,10 +71,15 @@ async function platformAdmin(payload: Payload) {
 }
 
 const explanation = {
-  resumen: 'Hay cuentas con privilegios sin revisar.',
-  por_que: 'La revisión declara que no se controlan los accesos privilegiados.',
-  consecuencias: ['Podría usarse una cuenta privilegiada de forma indebida.'],
-  acciones: ['Revisar quién tiene privilegios de administración.'],
+  resumen: 'El control protege el acceso privilegiado a los equipos.',
+  motivos: [
+    {
+      motivo: 'answer_generic_or_default|A.8.2.privileged_access|generic_or_default||',
+      por_que: 'La revisión declara que no se controlan los accesos privilegiados.',
+      consecuencias: ['Podría usarse una cuenta privilegiada de forma indebida.'],
+      acciones: ['Revisar quién tiene privilegios de administración.'],
+    },
+  ],
 }
 const usage = { tokens_in: 100, tokens_out: 50, cost: 0.0004, generation_id: 'gen-test' }
 const aiOn: AiConfig = {
@@ -153,7 +158,14 @@ const usageOf = async (payload: Payload, admin: { id: string; collection: 'admin
     request(payload, admin, { url: 'http://localhost/api?days=7' })
   )
   assert.equal(response.status, 200)
-  return (await response.json()) as AiUsageResponse
+  const body = (await response.json()) as AiUsageResponse
+  // Resumen: one day per period entry, and the series adds up to the totals.
+  assert.equal(body.daily.length, 7)
+  const series = body.daily.reduce((sum, day) => sum + day.generated + day.failed, 0)
+  assert.equal(series, body.total.requests)
+  assert.equal(typeof body.feedback.up, 'number')
+  assert.equal(typeof body.accuracy.confirmed, 'number')
+  return body
 }
 
 const update = (
@@ -215,7 +227,7 @@ test('platform ai: uso por organización y errores por tipo; «hoy» es lo que c
     organizationIds: [organizationId],
     explain: async () => {
       calls += 1
-      if (calls === 1) return { output: explanation, usage }
+      if (calls === 1) return { output: explanation, usage, dropped: 0, repaired: false }
       throw new AiError('account', '402', usage)
     },
   })
@@ -240,7 +252,7 @@ test('platform ai: suspender con motivo y auditado frena los jobs; reanudar y to
   const { organizationId } = await seed(payload)
   const admin = await platformAdmin(payload)
   const base = { explanation_daily_limit: null, asset_daily_limit: null }
-  const explain = async () => ({ output: explanation, usage })
+  const explain = async () => ({ output: explanation, usage, dropped: 0, repaired: false })
   const job = () =>
     explainControlsJob(payload, {
       config: aiOn,
@@ -374,4 +386,123 @@ test('platform ai: topes por defecto de la plataforma, auditados, debajo del top
   } finally {
     await set(original)
   }
+})
+
+test('platform ai: «Generar ahora» encola una corrida forzada auditada, sin duplicados', async () => {
+  const payload = await getPayload({ config })
+  const admin = await platformAdmin(payload)
+  const { organizationId, officeId } = await seed(payload)
+  const run = (
+    id: string,
+    body: unknown,
+    user: { id: string; collection: 'users' | 'admins' } = admin
+  ) =>
+    endpoint('post', '/v1/platform-admin/organizations/:id/ai/run').handler(
+      request(payload, user, { id, body })
+    )
+  const openJobs = async () =>
+    (
+      await payload.find({
+        collection: 'payload-jobs',
+        overrideAccess: true,
+        depth: 0,
+        pagination: false,
+        where: { taskSlug: { equals: 'explain-controls' }, completedAt: { exists: false } },
+      })
+    ).docs.filter(
+      job => (job.input as { organization_id?: string } | null)?.organization_id === organizationId
+    )
+  // The app container shares this database and runs the «ai» queue: never leave the job behind.
+  const dropJobs = async () => {
+    for (const job of await openJobs())
+      await payload.delete({ collection: 'payload-jobs', id: job.id, overrideAccess: true })
+  }
+  onIntegrationTeardown(dropJobs)
+
+  const orgAdmin = await member(payload, organizationId, [officeId], 'org_admin')
+  assert.equal(
+    (await run(organizationId, { use: 'explanations' }, { id: orgAdmin, collection: 'users' }))
+      .status,
+    403
+  )
+  assert.equal((await run(organizationId, { use: 'everything' })).status, 400)
+
+  const queued = await run(organizationId, { use: 'explanations' })
+  assert.equal(queued.status, 202)
+  const jobs = await openJobs()
+  assert.equal(jobs.length, 1)
+  assert.deepEqual(
+    { ...(jobs[0].input as object) },
+    { organization_id: organizationId, force: true }
+  )
+  assert.ok((await auditActions(payload, organizationId)).includes('ai.run_requested'))
+
+  // A second click while the first is queued: rejected, nothing new queued or audited.
+  const events = (await auditActions(payload, organizationId)).length
+  const again = await run(organizationId, { use: 'explanations' })
+  assert.equal(again.status, 409)
+  assert.equal(((await again.json()) as { error: string }).error, 'already_queued')
+  assert.equal((await openJobs()).length, 1)
+  assert.equal((await auditActions(payload, organizationId)).length, events)
+  await dropJobs()
+
+  // Suspended: the forced run keeps the suspension.
+  assert.equal(
+    (
+      await update(payload, admin, organizationId, {
+        suspended: true,
+        reason: 'Prueba de corrida forzada',
+        explanation_daily_limit: null,
+        asset_daily_limit: null,
+      })
+    ).status,
+    200
+  )
+  const suspended = await run(organizationId, { use: 'explanations' })
+  assert.equal(suspended.status, 409)
+  assert.equal(((await suspended.json()) as { error: string }).error, 'ai_disabled')
+  assert.equal((await run(crypto.randomUUID(), { use: 'explanations' })).status, 404)
+})
+
+test('platform ai: health muestra la falla vigente de la key y la limpia con un éxito posterior', async () => {
+  const payload = await getPayload({ config })
+  const admin = await platformAdmin(payload)
+  const { organizationId, officeId } = await seed(payload)
+  const health = endpoint('get', '/v1/platform-admin/ai/health')
+  const orgAdmin = {
+    id: await member(payload, organizationId, [officeId], 'org_admin'),
+    collection: 'users' as const,
+  }
+  assert.equal((await health.handler(request(payload, orgAdmin))).status, 403)
+  const before = (await (await health.handler(request(payload, admin))).json()) as {
+    key_failures_24h: number
+  }
+  await explainControlsJob(payload, {
+    config: aiOn,
+    organizationIds: [organizationId],
+    now: later(),
+    explain: async () => {
+      throw new AiError('account', 'stub', usage)
+    },
+  })
+  const after = (await (await health.handler(request(payload, admin))).json()) as {
+    key_failures_24h: number
+    active_key_failure: { error_code: string } | null
+  }
+  assert.equal(after.key_failures_24h, before.key_failures_24h + 1)
+  assert.equal(after.active_key_failure?.error_code, 'account')
+
+  // The key works again: a generated row (error_code NULL in PostgreSQL) clears it, not the count.
+  // Forced: the account failure blocks this fingerprint for an hour.
+  const recovered = await explainControlsJob(payload, {
+    config: aiOn,
+    organizationIds: [organizationId],
+    now: later(),
+    force: true,
+    explain: async () => ({ output: explanation, usage, dropped: 0, repaired: false }),
+  })
+  assert.ok(recovered.generated > 0)
+  const healthy = (await (await health.handler(request(payload, admin))).json()) as typeof after
+  assert.equal(healthy.active_key_failure, null)
+  assert.equal(healthy.key_failures_24h, after.key_failures_24h)
 })

@@ -1,24 +1,20 @@
-import type { StatusTone } from '@/components/ui/StatusBadge'
-import type { SuggestionOrigin } from '@/domain/ai/asset-suggestions'
 import type { EvidenceSignal } from '@/domain/ai/fingerprints'
+import { SCANNED_ASSET_TYPE_OPTIONS } from '@/domain/assets/asset-types'
 
-// Origin of the suggested type, always visible (documentation/planes/capa-llm §2.6).
-export const SUGGESTION_ORIGIN_LABEL: Record<SuggestionOrigin, string> = {
-  // Not shown: the identification card already names the type and the scan data behind it.
-  heuristic: 'Según las reglas del escaneo',
-  ai: 'Sugerido por IA',
-  awaiting_ai: 'Esperando sugerencia de IA',
-  disagree: 'Las reglas y la IA no coinciden',
+const TYPE_LABEL = new Map<string, string>(
+  SCANNED_ASSET_TYPE_OPTIONS.map(option => [option.value, option.label])
+)
+/** One name per type everywhere: the label of the identification select. */
+export const assetTypeLabel = (type: string) => TYPE_LABEL.get(type) ?? type
+
+export const SUGGESTION_CONFIDENCE_LABEL = { low: 'Baja', medium: 'Media', high: 'Alta' } as const
+export const RULES_TIER_LABEL = { likely: 'Probable', possible: 'Posible' } as const
+
+export interface SignalParts {
+  label: string
+  /** Observed value, shown as technical text; null when the label says it all. */
+  value: string | null
 }
-
-export const SUGGESTION_ORIGIN_TONE: Record<SuggestionOrigin, StatusTone> = {
-  heuristic: 'neutral',
-  ai: 'info',
-  awaiting_ai: 'neutral',
-  disagree: 'warning',
-}
-
-export const SUGGESTION_CONFIDENCE_LABEL = { low: 'baja', medium: 'media', high: 'alta' } as const
 
 const SIGNAL_LABEL: Record<string, string> = {
   vendor: 'Fabricante',
@@ -32,12 +28,26 @@ const SIGNAL_LABEL: Record<string, string> = {
   port: 'Puerto abierto',
 }
 
-/** «Puerto abierto TCP 9100: jetdirect». Values are SIAM's own observed evidence. */
-export function evidenceSignalLabel(signal: EvidenceSignal): string {
+/** «Puerto abierto TCP 9100» + «jetdirect». Values are SIAM's own observed evidence. */
+export function evidenceSignalParts(signal: EvidenceSignal): SignalParts {
   const [prefix, ...rest] = signal.id.split(':')
-  const base =
+  const label =
     prefix === 'port'
       ? `${SIGNAL_LABEL.port} ${rest.join(' ').toUpperCase()}`
       : (SIGNAL_LABEL[prefix] ?? prefix)
-  return signal.value === true ? base : `${base}: ${String(signal.value)}`
+  return { label, value: signal.value === true ? null : String(signal.value) }
+}
+
+// Name sources as the protocols are written: «Nombre SSDP», «Nombre mDNS».
+const capitalize = (text: string) =>
+  (text.charAt(0).toUpperCase() + text.slice(1))
+    .replace(/\b(ssdp|netbios|llmnr|ptr|dns)\b/g, word => word.toUpperCase())
+    .replace(/\bmdns\b/g, 'mDNS')
+
+/** Rule signals are phrases like `fabricante "Dell"` (domain/assets/inferDeviceCategory.ts). */
+export function ruleSignalParts(signal: string): SignalParts {
+  const match = /^(.*?) "(.*)"$/.exec(signal)
+  return match
+    ? { label: capitalize(match[1]), value: match[2] }
+    : { label: capitalize(signal), value: null }
 }

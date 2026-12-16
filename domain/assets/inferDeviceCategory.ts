@@ -95,6 +95,8 @@ const VENDOR_HINTS: Array<{ category: DeviceCategory; keywords: string[] }> = [
     category: 'workstation',
     keywords: ['dell', 'lenovo', 'asus', 'acer', 'microsoft', 'intel corporate', 'msi'],
   },
+  // NAS: file servers by function even when Nmap calls them "general purpose".
+  { category: 'server', keywords: ['synology', 'qnap'] },
 ]
 
 // ISP-issued CPE hostnames (ver doc: PTR asignado por el ISP, ej. "*.fibertel.com.ar") suelen
@@ -104,8 +106,10 @@ const HOSTNAME_HINTS: Array<{ category: DeviceCategory; pattern: RegExp }> = [
   {
     category: 'gateway',
     pattern:
-      /gateway|router|access-?point|\bap-|switch|modem|docsis|\bont\b|flowbox|homebox|livebox|fritz-?box|speedport|\bhgw\b|\bcpe\b/i,
+      /gateway|router|modem|docsis|\bont\b|flowbox|homebox|livebox|fritz-?box|speedport|\bhgw\b|\bcpe\b/i,
   },
+  // Access points and switches are network_device, not the gateway (same split as Nmap's classes).
+  { category: 'network_device', pattern: /access-?point|\bap-|switch/i },
   { category: 'printer', pattern: /printer|\bmfp\b|jetdirect/i },
   // A propósito NUNCA se codifica un modelo/generación puntual (ej. "S25", "iPhone15") — eso
   // rompe con cada lanzamiento nuevo. Solo nombres de marca/línea de producto, estables en el
@@ -164,7 +168,8 @@ const PRODUCT_HINTS: Array<{ category: DeviceCategory; keywords: string[]; weigh
   { category: 'printer', keywords: ['jetdirect', 'cups', 'ipp'], weight: 2 },
   {
     category: 'server',
-    keywords: ['nginx', 'apache', 'openssh', 'mysql', 'postgresql', 'iis', 'powerdns'],
+    // Not openssh: it is the same evidence as port 22, counted once in PORT_HINTS.
+    keywords: ['nginx', 'apache', 'mysql', 'postgresql', 'iis', 'powerdns'],
     weight: 1,
   },
 ]
@@ -288,10 +293,16 @@ export function inferDeviceCategory(asset: DeviceInferenceInput): DeviceInferenc
     }
   }
 
+  // SMB/RDP point to a PC on Windows; on Linux, SMB is Samba sharing files: a server or NAS. RDP
+  // (3389) stays a desktop on both: xrdp serves a graphical session.
+  const linuxOs = /linux|ubuntu|debian|centos|red hat|fedora/i.test(osName)
   if (ports.length > 0) {
     for (const hint of PORT_HINTS) {
       const matched = hint.ports.find(p => ports.includes(p))
-      if (matched) add(hint.category, hint.weight, `puerto ${matched} abierto`)
+      if (!matched) continue
+      if (hint.category === 'workstation' && linuxOs && matched !== 3389)
+        add('server', hint.weight, `puerto ${matched} abierto en Linux`)
+      else add(hint.category, hint.weight, `puerto ${matched} abierto`)
     }
   }
 

@@ -7,6 +7,10 @@ import { AI_ERROR_KINDS } from '@/domain/ai/openrouter'
  * suggestions, generated or failed. Append-only; only the AI jobs write and only server endpoints
  * read it, always filtered by organization. Rows double as cost record, daily-cap counter, history
  * for measurement and the entity of the ai_processing AuditLog events.
+ *
+ * ponytail: no retention, the table grows forever. With real use, delete rows older than 13 months
+ * except the latest generated one per control (explanations) or fingerprint (asset types), which
+ * the portal still shows; ai-feedback rows pointing to a deleted request go with it.
  */
 export const AiRequests: CollectionConfig = {
   slug: 'ai-requests',
@@ -26,7 +30,12 @@ export const AiRequests: CollectionConfig = {
   fields: [
     { name: 'organization', type: 'relationship', relationTo: 'organizations', required: true },
     { name: 'office', type: 'relationship', relationTo: 'offices' },
-    { name: 'kind', type: 'select', options: ['control_explanation', 'asset_type'], required: true },
+    {
+      name: 'kind',
+      type: 'select',
+      options: ['control_explanation', 'asset_type'],
+      required: true,
+    },
     { name: 'control_key', type: 'text' },
     { name: 'asset', type: 'relationship', relationTo: 'assets' },
     { name: 'fingerprint', type: 'text', required: true },

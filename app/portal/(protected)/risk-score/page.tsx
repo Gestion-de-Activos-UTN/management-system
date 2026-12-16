@@ -21,6 +21,7 @@ import { useConcreteOfficeId } from '@/modules/offices/hooks/use-concrete-office
 import { formatDateTime } from '@/lib/format-date'
 import { RISK_VISIBILITY_LABEL } from '@/lib/enum-labels'
 import { useLatestRisk } from '@/modules/risk/hooks/use-latest-risk'
+import { useVoteExplanation } from '@/modules/risk/hooks/use-vote-explanation'
 import { RiskControls } from '@/modules/risk/components/RiskControls'
 import { SurveyPending } from '@/modules/risk/components/RiskItems'
 import { RiskScopeExplanation } from '@/modules/risk/components/RiskScopeExplanation'
@@ -41,6 +42,7 @@ export default function RiskScorePage() {
   const evaluationId = searchParams.get('evaluation') ?? undefined
   const tenant = useTenantContext(asOrganization)
   const { officeId, ready, requiresOfficeSelection } = useConcreteOfficeId(asOrganization)
+  const voteMutation = useVoteExplanation()
   const query = useLatestRisk({
     officeId,
     asOrganization,
@@ -199,6 +201,16 @@ export default function RiskScorePage() {
             deficiencies={query.data?.deficiencies ?? []}
             pending={query.data?.pending ?? []}
             explanations={query.data?.explanations}
+            maturityUnknown={query.data?.maturity_unknown}
+            // A platform admin visiting the organization does not vote.
+            vote={
+              asOrganization
+                ? undefined
+                : {
+                    pending: voteMutation.isPending,
+                    onVote: (requestId, input) => voteMutation.mutate({ requestId, input }),
+                  }
+            }
             asOrganization={asOrganization}
           />
           <TopRiskAssets assets={data.top_assets} />

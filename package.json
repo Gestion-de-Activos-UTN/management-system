@@ -28,11 +28,13 @@
     "test:audit:integration:all": "bash scripts/audit-integration-all.sh",
     "generate:grounding": "node --import tsx scripts/generate-grounding.ts",
     "ai:eval": "node --env-file-if-exists=.env.local --import tsx scripts/ai-eval-explanations.ts",
-    "ai:asset-accuracy": "cross-env NODE_OPTIONS=--no-deprecation node --import tsx scripts/ai-asset-accuracy.ts"
+    "ai:eval:assets": "node --env-file-if-exists=.env.local --import tsx scripts/ai-eval-assets.ts",
+    "ai:asset-accuracy": "cross-env NODE_OPTIONS=--no-deprecation PAYLOAD_DISABLE_JOBS=1 node --import tsx scripts/ai-asset-accuracy.ts"
   },
   "dependencies": {
     "@auth0/nextjs-auth0": "^4.0.0",
     "@hookform/resolvers": "^5.2.2",
+    "@mantine/charts": "8.3.0",
     "@mantine/core": "^8.3.0",
     "@mantine/dates": "8.3.0",
     "@mantine/form": "^8.3.0",
@@ -55,6 +57,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-hook-form": "^7.72.1",
+    "recharts": "^2.15.4",
     "tailwind-merge": "^2.5.0",
     "zod": "^4.3.6",
     "zustand": "^5.0.0"

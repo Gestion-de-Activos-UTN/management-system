@@ -1,7 +1,7 @@
 'use client'
 
-import { ActionIcon, Group, Paper, SimpleGrid, Stack, Text, Tooltip } from '@mantine/core'
-import { FileText, ScanSearch, SlidersHorizontal, type LucideIcon } from 'lucide-react'
+import { Anchor, Group, Paper, SimpleGrid, Stack, Text } from '@mantine/core'
+import { FileText, ScanSearch, type LucideIcon } from 'lucide-react'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { AI_USE_STATUS_LABELS, AI_USE_STATUS_TONES } from '../ai-status-labels'
 import type { AiUsageResponse, AiUseView } from '../service'
@@ -66,22 +66,21 @@ function ModelCard({
               </Text>{' '}
               · {slug.model}
             </Text>
-            <Group gap={4} wrap="nowrap">
-              <Text size="xs" c="dimmed">
-                Tope por defecto: {platformDefault ?? use.daily_limit} por organización y día
-                {platformDefault === null ? ' (del entorno)' : ` (entorno: ${use.daily_limit})`}
-              </Text>
-              <Tooltip label="Cambiar los topes por defecto">
-                <ActionIcon
-                  variant="subtle"
-                  size="sm"
-                  aria-label="Cambiar los topes diarios por defecto"
-                  onClick={onEditDefaults}
-                >
-                  <SlidersHorizontal size={14} strokeWidth={1.5} />
-                </ActionIcon>
-              </Tooltip>
-            </Group>
+            <Text size="xs" c="dimmed">
+              Tope por defecto: {platformDefault ?? use.daily_limit} por organización y día
+              {platformDefault === null
+                ? ' (del entorno)'
+                : ` (entorno: ${use.daily_limit})`} ·{' '}
+              <Anchor
+                component="button"
+                type="button"
+                size="xs"
+                onClick={onEditDefaults}
+                aria-label="Cambiar los topes diarios por defecto"
+              >
+                Cambiar
+              </Anchor>
+            </Text>
           </>
         ) : (
           <Text size="sm" c="dimmed">

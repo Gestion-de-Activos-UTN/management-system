@@ -1,11 +1,17 @@
 import type { PayloadRequest } from 'payload'
 import type { TenantContext } from '@/access/tenant/resolveTenantContext'
-import { normalizeOrganizationAi, type OrganizationAiSettings } from '@/domain/ai/config'
+import { requestsToday } from '@/domain/ai/ai-requests'
+import {
+  normalizeOrganizationAi,
+  organizationAiConfig,
+  type OrganizationAiSettings,
+} from '@/domain/ai/config'
 import { auditActor } from '@/domain/audit/actor'
 import { addAuditEvent } from '@/domain/audit/builder'
 import type { AuditActionCode } from '@/domain/audit/catalog'
 import { requestNetwork } from '@/domain/audit/network-context'
-import type { OrganizationAiUpdate } from '@/modules/platform-ai/schema'
+import { organizationFeatures } from '@/domain/subscriptions/features'
+import type { AiRunUse, OrganizationAiUpdate } from '@/modules/platform-ai/schema'
 import { AdminDomainError } from './admin-actions'
 
 const state = (value: boolean | number | null) =>
@@ -109,4 +115,96 @@ export async function updateOrganizationAi(
       })),
     })
   return after
+}
+
+const RUN_TASK = {
+  explanations: { task: 'explain-controls', kind: 'control_explanation', feature: 'risk_score' },
+  asset_types: { task: 'suggest-asset-types', kind: 'asset_type', feature: 'asset_inventory' },
+} as const
+
+/**
+ * «Generar ahora» of the platform «IA» section: queues one forced run of an AI job for one
+ * organization. The run skips the quiet period and the 24 h block of content failures, but keeps
+ * the daily cap and the suspension. Runs inside the caller's transaction and organization lock, so
+ * two clicks cannot queue it twice.
+ */
+export async function requestOrganizationAiRun(
+  req: PayloadRequest,
+  ctx: TenantContext,
+  organizationId: string,
+  use: AiRunUse
+): Promise<{ queued: true }> {
+  const { task, kind, feature } = RUN_TASK[use]
+  const organization = (
+    await req.payload.find({
+      collection: 'organizations',
+      where: { id: { equals: organizationId } },
+      overrideAccess: true,
+      depth: 0,
+      limit: 1,
+      select: { name: true, is_active: true },
+      req,
+    })
+  ).docs[0]
+  if (!organization) throw new AdminDomainError('organization_not_found', 404)
+  if (organization.is_active === false)
+    throw new AdminDomainError('organization_inactive', 409, 'La organización está inactiva.')
+  if (!(await organizationFeatures(req, organizationId))[feature])
+    throw new AdminDomainError(
+      'feature_disabled',
+      409,
+      'El plan de la organización no incluye esta función.'
+    )
+  const settings = await organizationAiConfig(req.payload, organizationId)
+  const config = use === 'explanations' ? settings.explanation : settings.asset
+  if (!config.enabled)
+    throw new AdminDomainError(
+      'ai_disabled',
+      409,
+      'La IA está suspendida o apagada para este uso en la organización.'
+    )
+  if ((await requestsToday(req.payload, organizationId, kind, new Date())) >= config.dailyLimit)
+    throw new AdminDomainError('daily_limit_reached', 409, 'La organización ya usó su tope de hoy.')
+  // Few open jobs per task: filtering the input here avoids querying inside the json column.
+  const open = await req.payload.find({
+    collection: 'payload-jobs',
+    req,
+    overrideAccess: true,
+    depth: 0,
+    pagination: false,
+    select: { input: true },
+    where: {
+      and: [
+        { taskSlug: { equals: task } },
+        { completedAt: { exists: false } },
+        { hasError: { not_equals: true } },
+      ],
+    },
+  })
+  if (
+    open.docs.some(
+      job => (job.input as { organization_id?: string } | null)?.organization_id === organizationId
+    )
+  )
+    throw new AdminDomainError(
+      'already_queued',
+      409,
+      'Ya hay una generación en curso para esta organización.'
+    )
+  await req.payload.jobs.queue({
+    req,
+    task,
+    queue: 'ai',
+    input: { organization_id: organizationId, force: true },
+  })
+  await addAuditEvent(req, {
+    action: 'ai.run_requested',
+    scope: { kind: 'organization', organizationId },
+    entity: { type: 'organization', id: organizationId },
+    actor: auditActor(ctx),
+    origin: 'interactive',
+    payload: { entity_snapshot: { label: organization.name }, use },
+    network: requestNetwork(req),
+  })
+  return { queued: true }
 }
